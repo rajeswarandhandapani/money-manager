@@ -1,10 +1,44 @@
-// Everything is kept in this browser's IndexedDB. Backups are encrypted before leaving it.
+// Everything is kept in this browser's IndexedDB. Backups and cloud sync payloads are encrypted before leaving it.
 
 import { Injectable } from '@angular/core';
 import { createDb, requestPersist } from '../kit/idb';
-import type { LockRecord, TransactionRow } from '../domain/models';
+import type {
+  BudgetMap,
+  CategoryMap,
+  CsvMapConfig,
+  ImportBatch,
+  LockRecord,
+  RuleMap,
+  TransactionRow,
+} from '../domain/models';
+import { txChunkId, type MoneySyncLedger } from '../domain/sync-merge';
 
-const KV_KEYS = ['rules', 'categories', 'profiles', 'batches', 'deleted', 'budgets', 'taxonomy'] as const;
+export const KV_KEYS = [
+  'rules',
+  'categories',
+  'profiles',
+  'batches',
+  'deleted',
+  'budgets',
+  'taxonomy',
+] as const;
+
+export type SyncedKvKey = (typeof KV_KEYS)[number];
+const SYNCED_KV_SET = new Set<string>(KV_KEYS);
+
+export type MoneyStoreMutation =
+  | { kind: 'tx'; upserted: TransactionRow[]; deleted: Array<{ id: string; chunkId: string }> }
+  | { kind: 'kv'; key: SyncedKvKey; value: unknown }
+  | {
+      kind: 'replaceAll';
+      prevTx: Array<{ id: string; chunkId: string }>;
+      prevRuleKeys: string[];
+      prevBatchIds: string[];
+      nextTx: TransactionRow[];
+      nextRuleKeys: string[];
+      nextBatchIds: string[];
+    };
+
 const ITERATIONS = 600000;
 
 const b64 = (bytes: Uint8Array): string =>
@@ -55,29 +89,50 @@ export class MoneyStoreService {
     stores: [{ name: 'tx', keyPath: 'id' }, { name: 'kv' }],
   });
 
+  private onMutation: ((mutation: MoneyStoreMutation) => void) | null = null;
+
+  setMutationListener(listener: (mutation: MoneyStoreMutation) => void): void {
+    this.onMutation = listener;
+  }
+
   allTx(): Promise<TransactionRow[]> {
     return this.db.getAll<TransactionRow>('tx');
   }
 
-  putTx(rows: TransactionRow[]): Promise<void> {
-    if (rows.length) requestPersist();
-    return this.db.putMany('tx', rows);
+  async putTx(rows: TransactionRow[]): Promise<void> {
+    if (!rows.length) return;
+    requestPersist();
+    await this.db.putMany('tx', rows);
+    this.onMutation?.({ kind: 'tx', upserted: rows, deleted: [] });
   }
 
-  deleteTx(ids: string[]): Promise<void> {
-    if (!ids.length) return Promise.resolve();
-    return this.db.run('tx', 'readwrite', tx => {
+  async deleteTx(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const deleted: Array<{ id: string; chunkId: string }> = [];
+    await this.db.run('tx', 'readwrite', tx => {
       const store = tx.objectStore('tx');
-      for (const id of ids) store.delete(id);
+      for (const id of ids) {
+        const req = store.get(id) as IDBRequest<TransactionRow | undefined>;
+        req.onsuccess = () => {
+          if (req.result) deleted.push({ id, chunkId: txChunkId(req.result) });
+          store.delete(id);
+        };
+      }
     });
+    if (deleted.length) {
+      this.onMutation?.({ kind: 'tx', upserted: [], deleted });
+    }
   }
 
   getKv<T>(key: string): Promise<T | undefined> {
     return this.db.getKv<T>(key);
   }
 
-  setKv<T>(key: string, value: T): Promise<void> {
-    return this.db.setKv(key, value);
+  async setKv<T>(key: string, value: T): Promise<void> {
+    await this.db.setKv(key, value);
+    if (SYNCED_KV_SET.has(key)) {
+      this.onMutation?.({ kind: 'kv', key: key as SyncedKvKey, value });
+    }
   }
 
   async exportAll(): Promise<Record<string, unknown>> {
@@ -86,8 +141,8 @@ export class MoneyStoreService {
     return data;
   }
 
-  /** Clears every record. This device's lock stays, so erasing or restoring can't remove it. */
-  eraseAll(): Promise<void> {
+  /** Clears every local record. This device's lock stays, so erasing or sign-out can't remove it. */
+  eraseAll(_opts?: { silent?: boolean }): Promise<void> {
     return this.db.run(['tx', 'kv'], 'readwrite', t => {
       t.objectStore('tx').clear();
       const kv = t.objectStore('kv');
@@ -100,12 +155,82 @@ export class MoneyStoreService {
   }
 
   async replaceAll(data: BackupPayload): Promise<void> {
-    await this.eraseAll();
-    await this.putTx(data.tx || []);
-    const map = data as Record<string, unknown>;
-    for (const k of KV_KEYS) {
-      if (map[k] !== undefined) await this.setKv(k, map[k]);
-    }
+    const prevRows = await this.allTx();
+    const prevRules = (await this.getKv<Record<string, unknown>>('rules')) || {};
+    const prevBatches = (await this.getKv<Array<{ id: string }>>('batches')) || [];
+    const nextTx = data.tx || [];
+
+    requestPersist();
+    await this.db.run(['tx', 'kv'], 'readwrite', t => {
+      const txStore = t.objectStore('tx');
+      txStore.clear();
+      for (const row of nextTx) txStore.put(row);
+
+      const kv = t.objectStore('kv');
+      const lockReq = kv.get('lock') as IDBRequest<LockRecord | undefined>;
+      const ledgerReq = kv.get('syncLedger') as IDBRequest<MoneySyncLedger | undefined>;
+      lockReq.onsuccess = () => {
+        ledgerReq.onsuccess = () => {
+          kv.clear();
+          if (lockReq.result) kv.put(lockReq.result, 'lock');
+          if (ledgerReq.result) kv.put(ledgerReq.result, 'syncLedger');
+          const map = data as Record<string, unknown>;
+          for (const k of KV_KEYS) {
+            if (map[k] !== undefined) kv.put(map[k], k);
+          }
+        };
+      };
+    });
+
+    const nextRules = (data.rules as Record<string, unknown> | undefined) || {};
+    const nextBatches = (data.batches as Array<{ id: string }> | undefined) || [];
+    this.onMutation?.({
+      kind: 'replaceAll',
+      prevTx: prevRows.map(r => ({ id: r.id, chunkId: txChunkId(r) })),
+      prevRuleKeys: Object.keys(prevRules),
+      prevBatchIds: prevBatches.map(b => b.id),
+      nextTx,
+      nextRuleKeys: Object.keys(nextRules),
+      nextBatchIds: nextBatches.map(b => b.id),
+    });
+  }
+
+  async applySyncMerge(data: {
+    tx: TransactionRow[];
+    rules: RuleMap;
+    categories: CategoryMap;
+    budgets: BudgetMap;
+    profiles: CsvMapConfig[];
+    batches: ImportBatch[];
+    deleted: string[];
+    taxonomy: number;
+    ledger: MoneySyncLedger;
+  }): Promise<void> {
+    requestPersist();
+    await this.db.run(['tx', 'kv'], 'readwrite', t => {
+      const txStore = t.objectStore('tx');
+      txStore.clear();
+      for (const row of data.tx) txStore.put(row);
+
+      const kv = t.objectStore('kv');
+      const lockReq = kv.get('lock') as IDBRequest<LockRecord | undefined>;
+      const backupTaxReq = kv.get('beforeTaxonomy2') as IDBRequest<unknown>;
+      lockReq.onsuccess = () => {
+        backupTaxReq.onsuccess = () => {
+          kv.clear();
+          if (lockReq.result) kv.put(lockReq.result, 'lock');
+          if (backupTaxReq.result !== undefined) kv.put(backupTaxReq.result, 'beforeTaxonomy2');
+          kv.put(data.rules, 'rules');
+          kv.put(data.categories, 'categories');
+          kv.put(data.budgets, 'budgets');
+          kv.put(data.profiles, 'profiles');
+          kv.put(data.batches, 'batches');
+          kv.put(data.deleted, 'deleted');
+          kv.put(data.taxonomy, 'taxonomy');
+          kv.put(data.ledger, 'syncLedger');
+        };
+      };
+    });
   }
 
   async encryptBackup(data: Record<string, unknown>, passphrase: string): Promise<string> {

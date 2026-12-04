@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, afterNextRender, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, afterNextRender, effect, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationStart, Router, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { DialogsComponent } from './components/dialogs.component';
 import { LockScreenComponent } from './components/lock-screen.component';
 import { AppShellComponent, type KitNavItem } from './kit/app-shell.component';
+import { CloudSyncService } from './kit/cloud-sync.service';
 import { LockService } from './services/lock.service';
 import { MoneyStateService } from './services/money-state.service';
 
@@ -24,12 +25,12 @@ const NAV_ITEMS: KitNavItem[] = [
     @if (lock.locked()) {
       <mm-lock-screen (unlocked)="onUnlocked()" />
     }
-    <kit-app-shell brand="Money Manager" [navItems]="navItems">
+    <kit-app-shell brand="Money Manager" [navItems]="navItems" [requireAuth]="!lock.locked()">
       @if (!lock.locked()) {
         <router-outlet />
       }
     </kit-app-shell>
-    @if (!lock.locked()) {
+    @if (!lock.locked() && sync.signedIn() && sync.status() !== 'locked') {
       <div class="drop-veil" aria-hidden="true">Drop bank CSV or .xlsx files to import</div>
       <mm-dialogs />
     }
@@ -37,6 +38,7 @@ const NAV_ITEMS: KitNavItem[] = [
 })
 export class App {
   readonly lock = inject(LockService);
+  readonly sync = inject(CloudSyncService);
   private readonly state = inject(MoneyStateService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -57,10 +59,22 @@ export class App {
         }
       });
 
-    afterNextRender(() => {
-      if (!this.lock.locked() && this.state.loaded() && !this.state.tx().length && this.router.url === '/') {
+    effect(() => {
+      if (
+        !this.lock.locked() &&
+        this.sync.signedIn() &&
+        this.sync.status() !== 'locked' &&
+        this.sync.status() !== 'syncing' &&
+        this.state.loaded() &&
+        !this.state.tx().length &&
+        !this.state.pending() &&
+        this.router.url === '/'
+      ) {
         void this.router.navigateByUrl('/import');
       }
+    });
+
+    afterNextRender(() => {
       this.bindGlobalDrop();
     });
   }
@@ -69,9 +83,18 @@ export class App {
     if (!this.state.loaded()) {
       await this.state.loadAll();
     }
-    if (!this.state.tx().length) {
+    if (
+      this.sync.signedIn() &&
+      this.sync.status() !== 'locked' &&
+      !this.state.tx().length &&
+      this.router.url === '/'
+    ) {
       void this.router.navigateByUrl('/import');
     }
+  }
+
+  private canDrop(): boolean {
+    return !this.lock.locked() && this.sync.signedIn() && this.sync.status() !== 'locked';
   }
 
   private bindGlobalDrop(): void {
@@ -79,13 +102,13 @@ export class App {
     const setDragging = (on: boolean) => document.body.classList.toggle('dragging', on);
 
     const onDragEnter = (e: DragEvent) => {
-      if (this.lock.locked()) return;
+      if (!this.canDrop()) return;
       if (!e.dataTransfer?.types?.includes('Files')) return;
       this.dragDepth++;
       setDragging(true);
     };
     const onDragOver = (e: DragEvent) => {
-      if (this.lock.locked()) return;
+      if (!this.canDrop()) return;
       if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
     };
     const onDragLeave = () => {
@@ -95,7 +118,7 @@ export class App {
     const onDrop = (e: DragEvent) => {
       this.dragDepth = 0;
       setDragging(false);
-      if (this.lock.locked()) return;
+      if (!this.canDrop()) return;
       const files = e.dataTransfer?.files;
       if (files?.length) {
         e.preventDefault();

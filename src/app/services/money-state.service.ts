@@ -177,6 +177,47 @@ export class MoneyStateService {
     this.loaded.set(true);
   }
 
+  async reloadFromStore(): Promise<void> {
+    const [allTx, rules, cats, profiles, batches, deleted, budgets] = await Promise.all([
+      this.store.allTx(),
+      this.store.getKv<RuleMap>('rules'),
+      this.store.getKv<CategoryMap>('categories'),
+      this.store.getKv<CsvMapConfig[]>('profiles'),
+      this.store.getKv<ImportBatch[]>('batches'),
+      this.store.getKv<string[]>('deleted'),
+      this.store.getKv<BudgetMap>('budgets'),
+    ]);
+    for (const r of allTx) if (!isComplete(r)) r.needsReview = true;
+    this.tx.set(allTx);
+    this.rules.set(rules || {});
+    this.categories.set(withSavings(cats || structuredClone(DEFAULT_CATEGORIES)));
+    this.profiles.set(profiles || []);
+    this.batches.set(batches || []);
+    this.deleted.set(new Set(deleted || []));
+    this.budgets.set(budgets || {});
+    this.drafts.set(new Map());
+    this.pickDefaults();
+    this.loaded.set(true);
+  }
+
+  async clearLocalOnSignOut(): Promise<void> {
+    await this.store.eraseAll({ silent: true });
+    this.tx.set([]);
+    this.rules.set({});
+    this.categories.set(structuredClone(DEFAULT_CATEGORIES));
+    this.profiles.set([]);
+    this.batches.set([]);
+    this.deleted.set(new Set());
+    this.budgets.set({});
+    this.drafts.set(new Map());
+    this.filter.set({});
+    this.pending.set(null);
+    this.month.set(null);
+    this.year.set(null);
+    this.openCat.set(null);
+    this.loaded.set(true);
+  }
+
   pickDefaults(): void {
     const months = monthsPresent(this.tx());
     const curMonth = this.month();
@@ -704,7 +745,7 @@ export class MoneyStateService {
   }
 
   async eraseAllData(): Promise<void> {
-    await this.store.eraseAll();
+    await this.store.eraseAll({ silent: true });
     await this.loadAll();
     void this.router.navigateByUrl('/import');
     this.toast.show('Erased.');

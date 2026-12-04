@@ -11,6 +11,7 @@ import { routes } from './app.routes';
 import { ThemeService } from './kit/theme.service';
 import { LockService } from './services/lock.service';
 import { MoneyStateService } from './services/money-state.service';
+import { MoneySyncService } from './services/money-sync.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -28,7 +29,9 @@ export const appConfig: ApplicationConfig = {
       inject(ThemeService);
       const lock = inject(LockService);
       const state = inject(MoneyStateService);
+      const sync = inject(MoneySyncService);
       await lock.init();
+      sync.start();
       if (lock.isOn()) {
         void lock.untilUnlocked();
       } else {

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { csvCell } from '../../domain/format';
 import type { ImportBatch } from '../../domain/models';
+import { CloudSyncCardComponent } from '../../kit/cloud-sync-card.component';
 import { ConfirmDialogService } from '../../kit/confirm-dialog.service';
 import { downloadFile } from '../../kit/storage-utils';
 import { KIT_THEMES, ThemeService } from '../../kit/theme.service';
@@ -14,10 +15,14 @@ import { MoneyStoreService } from '../../services/money-store.service';
   selector: 'mm-data-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [CloudSyncCardComponent],
   template: `
     <h1 class="text-2xl font-bold tracking-tight mb-4">Data & Settings</h1>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- Account & E2EE Sync -->
+      <kit-cloud-sync-card />
+
       <!-- Appearance -->
       <section class="card bg-base-100 border border-base-300">
         <div class="card-body p-4 gap-3">

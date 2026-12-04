@@ -7,6 +7,7 @@ const { start } = require('../scripts/serve-dist.cjs');
 
 const PORT = 4182;
 const URL = `http://localhost:${PORT}/`;
+const SYNC_URL = 'https://sync.rajeswarandhandapani.com';
 const DIST_ROOT = path.join(__dirname, '..', 'dist', 'money-manager', 'browser');
 const OUT = path.join(__dirname, '..', 'test-output');
 fs.mkdirSync(OUT, { recursive: true });
@@ -39,6 +40,105 @@ const EXTRA = file('Chase1234_December.csv', `Transaction Date,Post Date,Descrip
 
 const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
 
+async function setupMockCloudSync(ctx) {
+  const mockChunks = new Map();
+  const putLog = [];
+  let deleteCalls = 0;
+  let serverSeq = 1000;
+
+  await ctx.route(`${SYNC_URL}/**`, async route => {
+    const req = route.request();
+    const url = req.url();
+    const method = req.method();
+
+    if (url.endsWith('/auth/login') && method === 'POST') {
+      const body = req.postDataJSON();
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          token: 'mock-jwt',
+          userId: body.userId,
+          expiresAt: Date.now() + 90 * 86400_000,
+        }),
+      });
+    }
+
+    if (url.includes('/sync/money-manager/chunks') && method === 'GET') {
+      const parsed = new globalThis.URL(url);
+      const since = Number(parsed.searchParams.get('since') || '0');
+      const rows = [];
+      for (const c of mockChunks.values()) {
+        if (c.updatedAt > since) rows.push(c);
+      }
+      rows.sort((a, b) => a.updatedAt - b.updatedAt);
+      const cursor = rows.length ? rows[rows.length - 1].updatedAt : since;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          appId: 'money-manager',
+          serverTime: ++serverSeq,
+          cursor,
+          chunks: rows,
+        }),
+      });
+    }
+
+    if (url.endsWith('/sync/money-manager/chunks') && method === 'PUT') {
+      const body = req.postDataJSON();
+      const seq = ++serverSeq;
+      for (const item of body.chunks) {
+        mockChunks.set(item.chunkId, {
+          chunkId: item.chunkId,
+          payload: item.payload,
+          encrypted: Boolean(item.encrypted),
+          updatedAt: seq,
+          deleted: Boolean(item.deleted),
+        });
+      }
+      putLog.push(body.chunks);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          appId: 'money-manager',
+          serverTime: seq,
+          saved: body.chunks.length,
+        }),
+      });
+    }
+
+    if (url.endsWith('/sync/money-manager') && method === 'DELETE') {
+      deleteCalls += 1;
+      mockChunks.clear();
+      return route.fulfill({ status: 200, body: '{"appId":"money-manager","deleted":true}' });
+    }
+
+    return route.fulfill({ status: 404, body: '{"error":"Not found"}' });
+  });
+
+  return { mockChunks, putLog, getDeleteCalls: () => deleteCalls };
+}
+
+async function signIn(pg, userId = 'alex', password = 'test-pass', passphrase = 'vault-secret-123') {
+  const gate = pg.locator('[data-testid="auth-gate"]');
+  await gate.waitFor();
+  await gate.getByLabel('User ID').fill(userId);
+  await gate.getByLabel('Password').fill(password);
+  await gate.getByLabel('Passphrase').fill(passphrase);
+  await gate.locator('kit-cloud-sync-card button[type="submit"]').click();
+  await gate.waitFor({ state: 'detached', timeout: 10000 });
+}
+
+async function unlockVault(pg, passphrase = 'vault-secret-123') {
+  const gate = pg.locator('[data-testid="auth-gate"]');
+  await gate.waitFor();
+  await gate.getByLabel('Passphrase').fill(passphrase);
+  await gate.locator('kit-cloud-sync-card button[type="submit"]').click();
+  await gate.waitFor({ state: 'detached', timeout: 10000 });
+}
+
 (async () => {
   assert.ok(fs.existsSync(path.join(DIST_ROOT, 'ngsw-worker.js')), 'ngsw-worker.js missing from dist');
   assert.ok(fs.existsSync(path.join(DIST_ROOT, 'ngsw.json')), 'ngsw.json missing from dist');
@@ -52,18 +152,22 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
     .catch(() => chromium.launch({ channel: 'chrome' }))
     .catch(() => chromium.launch({ channel: 'msedge' }));
   const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, acceptDownloads: true });
+  const cloud = await setupMockCloudSync(context);
   const page = await context.newPage();
   const errors = [];
   const external = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
-  page.on('request', r => { if (!/^(http:\/\/localhost|blob:|data:)/.test(r.url())) external.push(r.url()); });
+  page.on('request', r => { if (!/^(http:\/\/localhost|https:\/\/sync\.rajeswarandhandapani\.com|blob:|data:)/.test(r.url())) external.push(r.url()); });
   const NAV_LABELS = { dashboard: 'Dashboard', tx: 'Transactions', import: 'Import', data: 'Data' };
   const nav = v => page.locator('nav button', { hasText: NAV_LABELS[v] }).click();
   const kpi = id => page.locator(`#kpi-${id} b`).textContent();
   const step = name => console.log(`  ok  ${name}`);
 
   await page.goto(URL);
+  assert.equal(await page.locator('header nav').count(), 0, 'nav hidden before sign in');
+  await signIn(page);
+  await page.waitForSelector('#drop');
   await page.setInputFiles('#file-input', [CHECKING, CHASE]);
   await page.waitForSelector('#review-list .tx');
   assert.equal(await page.evaluate(() => window.__xss), undefined);
@@ -121,10 +225,28 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   assert.equal(await kpi('income'), '$0.00'.replace('0.00', '3,000.00'));
   step('totals leave out card payments and net the return');
 
+  // Verify zero-knowledge E2EE: all uploaded chunks are ciphertext with zero plaintext financial leaks
+  await page.waitForTimeout(1500);
+  const allUploaded = cloud.putLog.flat();
+  assert.ok(allUploaded.length >= 2, 'cloud sync uploaded encrypted chunks after saving');
+  for (const chunk of allUploaded) {
+    assert.equal(chunk.encrypted, true, `chunk ${chunk.chunkId} must be encrypted`);
+    for (const secret of ['PAYROLL', 'SHOE SHOP', 'CORNER RENT', 'Household', 'Groceries']) {
+      assert.equal(chunk.payload.includes(secret), false, `encrypted payload leaked plaintext "${secret}"`);
+    }
+  }
+  step('cloud sync encrypts all financial chunks before leaving the browser');
+
   await page.reload();
+  await page.locator('[data-testid="auth-gate"]').waitFor();
+  assert.equal(await page.locator('#kpi-spent').count(), 0, 'vault locked after reload');
+  await page.locator('[data-testid="auth-gate"]').getByLabel('Passphrase').fill('wrong-pass');
+  await page.locator('[data-testid="auth-gate"] button[type="submit"]').click();
+  await page.locator('[data-testid="auth-gate"] [role="alert"]', { hasText: 'Wrong encryption passphrase' }).waitFor();
+  await unlockVault(page);
   await page.waitForSelector('#kpi-spent');
   assert.equal(await kpi('spent'), '$1,219.43');
-  step('data survives a reload');
+  step('wrong passphrase is refused on reload unlock and valid passphrase restores data');
 
   await page.waitForSelector('.dash .chart-plot svg');
   assert.equal(await page.locator('nav button').count(), 4);
@@ -172,6 +294,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   assert.match(await page.locator('.bar-row', { hasText: 'Household' }).textContent(), /\$30\.82 left of \$50\.00/);
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#kpi-budget');
   await page.click('.seg [data-scope=year]');
   await page.waitForSelector('#year');
@@ -188,6 +311,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await rowFor(page, 'CORNER RENT').getByLabel('Subcategory').selectOption('Internet');
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list .tx');
   assert.equal(await rowFor(page, 'CORNER RENT').getByLabel('Subcategory').inputValue(), 'Internet');
   step('saved transactions can be recategorized later');
@@ -210,6 +334,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await page.waitForSelector('.tx strong:has-text("Apartment rent")');
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list .tx');
   assert.equal(await page.locator('.tx strong:has-text("Apartment rent")').count(), 1);
   await page.getByLabel('Search transactions').fill('corner rent');
@@ -222,6 +347,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   assert.match(await rowFor(page, 'CORNER RENT').textContent(), /Choose a subcategory to save/);
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list .tx');
   assert.equal(await rowFor(page, 'CORNER RENT').getByLabel('Category', { exact: true }).inputValue(), 'Housing');
   step('a category with no subcategory is not saved on the Transactions screen');
@@ -232,6 +358,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await rowFor(page, '<img').getByRole('button', { name: /^Delete/ }).click();
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list');
   await nav('dashboard');
   await page.waitForSelector('#kpi-spent');
@@ -352,6 +479,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await page.waitForSelector('#tx-list .tx:has-text("Side job")');
   await page.waitForTimeout(150);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list');
   await nav('dashboard');
   await page.waitForSelector('#kpi-spent');
@@ -457,6 +585,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Amount saved'));
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#tx-list');
   await nav('dashboard');
   await page.waitForSelector('#kpi-spent');
@@ -500,6 +629,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   assert.equal(await page.getByRole('button', { name: 'Remove Housing', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Remove Savings', exact: true }).count(), 0);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#lock-card');
   await nav('tx');
   await page.waitForSelector('#tx-list .tx');
@@ -510,9 +640,11 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await page.waitForSelector('#kpi-spent');
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('nav');
   await context.setOffline(true);
   await page.reload();
+  await unlockVault(page);
   await page.waitForSelector('#kpi-spent', { timeout: 15000 });
   await context.setOffline(false);
   step('works with no internet');
@@ -559,11 +691,37 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.screenshot({ path: path.join(OUT, 'dashboard-dark.png'), fullPage: true });
   await nav('data');
+  await page.getByLabel('Color theme').selectOption('dim');
+  await page.waitForTimeout(1500);
+
+  // Verify logout wipes local IDB + resets theme, and re-login decrypts & restores transactions and theme
+  const countMainTx = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('monthly-expense', 1);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const c = db.transaction('tx', 'readonly').objectStore('tx').count();
+      c.onsuccess = () => { db.close(); resolve(c.result); };
+      c.onerror = () => reject(c.error);
+    };
+  }));
+  await page.locator('[data-testid="nav-logout-btn"]').click();
+  await page.locator('[data-testid="auth-gate"]').waitFor();
+  assert.equal(await countMainTx(), 0, 'local transactions wiped on logout');
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), null, 'theme reset on logout');
+  assert.equal(cloud.getDeleteCalls(), 0, 'cloud data preserved on logout');
+
+  await signIn(page, 'alex', 'test-pass', 'vault-secret-123');
+  await page.waitForSelector('#kpi-spent');
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dim', 'theme restored from E2EE cloud');
+  await nav('data');
   await page.getByLabel('Color theme').selectOption('system');
-  step('DaisyUI theme switcher updates live and restores system');
+  await page.waitForTimeout(1500);
+  step('DaisyUI theme switcher updates live, logout wipes locally, and re-login decrypts from cloud');
 
   // A simulated passkey device stands in for Face ID, which a test browser doesn't have.
   const lockContext = await browser.newContext({ viewport: { width: 390, height: 800 }, acceptDownloads: true });
+  await setupMockCloudSync(lockContext);
   const lp = await lockContext.newPage();
   lp.on('pageerror', e => errors.push(e.message));
   lp.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
@@ -618,6 +776,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await lp.goto(URL);
   await idbPutTx(seedRow);
   await lp.reload();
+  await signIn(lp, 'alex', 'test-pass', 'vault-secret-123');
   await lpNav('data');
   await lp.click('#lock-on');
   const code = await lp.locator('#recovery-code').textContent();
@@ -658,6 +817,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   assert.equal(await lp.locator('#main').textContent(), '');
   await faceMatches(true);
   await lp.click('#unlock');
+  await unlockVault(lp);
   await lp.waitForSelector('#main .dash, #main h1');
   await lpNav('tx');
   await lp.locator('.tx', { hasText: 'PRIVATE ROW' }).waitFor();
@@ -682,6 +842,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await lp.getByLabel('Recovery code').fill(savedCode.toLowerCase().replaceAll('-', ''));
   await lp.getByRole('button', { name: 'Unlock with code' }).click();
   await lp.waitForSelector('#lock', { state: 'detached' });
+  await unlockVault(lp);
   step('the recovery code gets in, typed in any case, and a wrong one doesn\'t');
 
   await lpNav('data');
@@ -694,6 +855,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await lp.reload();
   await lp.click('#unlock');
   await lp.waitForSelector('#lock', { state: 'detached' });
+  await unlockVault(lp);
   await lpNav('data');
   await faceMatches(false);
   await lp.click('#lock-off');
@@ -702,6 +864,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   await lp.click('#lock-off');
   await lp.waitForSelector('#lock-on');
   await lp.reload();
+  await unlockVault(lp);
   await lp.waitForSelector('#main h1');
   assert.equal(await lp.locator('#lock').count(), 0);
   step('turning the lock off needs the same check');
@@ -709,6 +872,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
 
   // Legacy v1 IndexedDB + Pre-v3 Taxonomy + Encrypted Backup Compatibility Test
   const v1Ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+  await setupMockCloudSync(v1Ctx);
   const v1Page = await v1Ctx.newPage();
   v1Page.on('pageerror', e => errors.push(e.message));
   v1Page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
@@ -791,6 +955,7 @@ const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
   });
 
   await v1Page.reload();
+  await signIn(v1Page, 'alex', 'test-pass', 'vault-secret-123');
   await v1Page.waitForSelector('#kpi-spent');
   assert.equal(await v1Page.locator('#kpi-spent b').textContent(), '$105.20');
   assert.equal(await v1Page.locator('#kpi-income b').textContent(), '$4,000.00');

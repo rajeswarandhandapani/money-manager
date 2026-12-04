@@ -6,6 +6,14 @@ import { readExport, parseAmount, parseDate, dateOrder, parseCsv, looksFlipped, 
 import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, merchantOf, DEFAULT_CATEGORIES as CATS } from '../src/app/domain/classify.ts';
 import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings } from '../src/app/domain/report.ts';
 import { newRecoveryCode, hashCode } from '../src/app/domain/lock-crypto.ts';
+import {
+  RULES_CHUNK_ID,
+  SETTINGS_CHUNK_ID,
+  buildMoneyChunks,
+  emptyMoneySyncLedger,
+  mergeMoneyChunks,
+  txChunkId,
+} from '../src/app/domain/sync-merge.ts';
 
 test('recovery codes are readable, differ each time, and match however they are typed', async () => {
   const code = newRecoveryCode();
@@ -498,4 +506,133 @@ test('income split treats each month of income as 100%', async () => {
   assert.equal(normal.left, 25000);
   assert.deepEqual([over.expensePct, over.savingsPct, over.leftPct], [90, 30, 0]);
   assert.deepEqual([none.income, none.expensePct, none.leftPct], [0, 0, 0]);
+});
+
+test('sync-merge.ts: chunks transactions monthly and merges multi-device edits, tombstones, rules, budgets, and theme', () => {
+  const row = (id, date, desc, cents = 2500) => ({
+    id,
+    account: 'Chase',
+    accountType: 'card',
+    date,
+    desc,
+    cents,
+    bankCategory: 'Shopping',
+    bankType: 'Sale',
+    kind: 'expense',
+    cat: 'Household',
+    sub: 'Supplies',
+    needsReview: false,
+    edited: true,
+  });
+
+  const t1Local = row('tx1', '2026-10-05', 'LOCAL NEWER', 4500);
+  const t2Local = row('tx2', '2026-10-08', 'TO BE DELETED ON PHONE', 1500);
+  const t4LocalNov = row('tx4', '2026-11-02', 'NOVEMBER ITEM', 900);
+
+  const ledger = emptyMoneySyncLedger();
+  ledger.tx = { tx1: 500, tx2: 100, tx4: 300 };
+  ledger.rules = { COFFEE: 400 };
+  ledger.budgetsUpdatedAt = 500; // Local budget newer than remote (200)
+  ledger.categoriesUpdatedAt = 100; // Remote category newer than local (600)
+  ledger.uiPrefsUpdatedAt = 100;
+  ledger.batches = { b1: 200 };
+
+  const localSnapshot = {
+    tx: [t1Local, t2Local, t4LocalNov],
+    rules: { COFFEE: { key: 'COFFEE', votes: { 'Dining\u0000Coffee & Tea': 2 }, manual: null } },
+    categories: { ...CATS },
+    budgets: { Household: 25000 },
+    profiles: [],
+    batches: [{ id: 'b1', at: '2026-10-05T10:00:00Z', files: ['chase.csv'], count: 2 }],
+    deleted: ['del-1'],
+    taxonomy: 3,
+    ledger,
+    uiPrefs: { theme: 'system' },
+  };
+
+  assert.equal(txChunkId(t1Local), 'tx-2026-10');
+  assert.equal(txChunkId(t4LocalNov), 'tx-2026-11');
+  const exported = buildMoneyChunks(localSnapshot);
+  assert.deepEqual(
+    exported.map(c => c.chunkId).sort(),
+    ['rules', 'settings', 'tx-2026-10', 'tx-2026-11'],
+  );
+
+  const t1RemoteOlder = row('tx1', '2026-10-05', 'REMOTE OLDER', 4000);
+  const t3RemoteNew = row('tx3', '2026-10-12', 'ADDED ON PHONE', 3200);
+  const merged = mergeMoneyChunks(localSnapshot, [
+    {
+      chunkId: 'tx-2026-10',
+      updatedAt: 900,
+      deleted: false,
+      data: {
+        v: 1,
+        kind: 'tx',
+        records: {
+          tx1: { item: t1RemoteOlder, _updatedAt: 100 },
+          tx2: { _deleted: true, _updatedAt: 600 },
+          tx3: { item: t3RemoteNew, _updatedAt: 700 },
+        },
+      },
+    },
+    {
+      chunkId: RULES_CHUNK_ID,
+      updatedAt: 900,
+      deleted: false,
+      data: {
+        v: 1,
+        kind: 'rules',
+        records: {
+          MARKET: {
+            item: { key: 'MARKET', votes: {}, manual: { kind: 'expense', cat: 'Food', sub: 'Groceries', rowId: 'tx3' } },
+            _updatedAt: 800,
+          },
+        },
+      },
+    },
+    {
+      chunkId: SETTINGS_CHUNK_ID,
+      updatedAt: 900,
+      deleted: false,
+      data: {
+        v: 1,
+        kind: 'settings',
+        categories: { ...CATS, TravelLocal: ['Trips'] },
+        categoriesUpdatedAt: 600,
+        budgets: { Household: 10000 },
+        budgetsUpdatedAt: 200,
+        profiles: [],
+        profilesUpdatedAt: 100,
+        deleted: ['del-1'],
+        deletedUpdatedAt: 100,
+        taxonomy: 3,
+        taxonomyUpdatedAt: 100,
+        batches: {
+          b1: { item: localSnapshot.batches[0], _updatedAt: 200 },
+          b2: {
+            item: { id: 'b2', at: '2026-10-12T10:00:00Z', files: ['phone.csv'], count: 1 },
+            _updatedAt: 700,
+          },
+        },
+        uiPrefs: { theme: 'dim' },
+        uiPrefsUpdatedAt: 650,
+      },
+    },
+  ]);
+
+  assert.equal(merged.changed, true);
+  assert.ok(merged.localWinsChunks.includes('tx-2026-10'));
+  assert.ok(merged.localWinsChunks.includes(RULES_CHUNK_ID));
+  assert.ok(merged.localWinsChunks.includes(SETTINGS_CHUNK_ID));
+  assert.equal(merged.tx.find(r => r.id === 'tx1')?.desc, 'LOCAL NEWER');
+  assert.equal(merged.tx.find(r => r.id === 'tx2'), undefined);
+  assert.equal(merged.ledger.deletedTx['tx2']?.chunkId, 'tx-2026-10');
+  assert.equal(merged.tx.find(r => r.id === 'tx3')?.desc, 'ADDED ON PHONE');
+  assert.equal(merged.tx.find(r => r.id === 'tx4')?.desc, 'NOVEMBER ITEM');
+  assert.ok(merged.rules['COFFEE']);
+  assert.equal(merged.rules['MARKET']?.manual?.cat, 'Food');
+  assert.deepEqual(merged.budgets, { Household: 25000 });
+  assert.deepEqual(merged.categories['TravelLocal'], ['Trips']);
+  assert.equal(merged.batches.length, 2);
+  assert.equal(merged.uiPrefs?.theme, 'dim');
 });
