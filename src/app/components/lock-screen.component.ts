@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, output, signal } from '@angular/core';
+import { CloudSyncService } from '../kit/cloud-sync.service';
+import { ConfirmDialogService } from '../kit/confirm-dialog.service';
 import { LockService } from '../services/lock.service';
 
 @Component({
@@ -10,7 +12,13 @@ import { LockService } from '../services/lock.service';
       <div class="card bg-base-100 border border-base-300 shadow-sm w-full max-w-sm">
         <div class="card-body items-center text-center gap-3">
           <h1 class="text-2xl font-bold">Money Manager</h1>
-          <p class="text-sm opacity-75">Locked on this device</p>
+          <p class="text-sm opacity-75">
+            @if (sync.displayName(); as name) {
+              Locked for {{ name }} on this device
+            } @else {
+              Locked on this device
+            }
+          </p>
 
           <button
             id="unlock"
@@ -52,6 +60,17 @@ import { LockService } from '../services/lock.service';
             </div>
           }
 
+          @if (sync.signedIn()) {
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs opacity-75"
+              [disabled]="lock.busy()"
+              (click)="switchUser()"
+            >
+              Sign out &amp; switch user
+            </button>
+          }
+
           <p class="lock-message text-error text-sm min-h-5" aria-live="polite">
             {{ lock.message() }}
           </p>
@@ -62,6 +81,8 @@ import { LockService } from '../services/lock.service';
 })
 export class LockScreenComponent {
   readonly lock = inject(LockService);
+  readonly sync = inject(CloudSyncService);
+  private readonly confirmDlg = inject(ConfirmDialogService);
   readonly unlocked = output<void>();
 
   readonly showRecovery = signal(false);
@@ -81,5 +102,17 @@ export class LockScreenComponent {
       this.showRecovery.set(false);
       this.unlocked.emit();
     }
+  }
+
+  async switchUser(): Promise<void> {
+    const ok = await this.confirmDlg.confirm(
+      'Sign out and switch user?',
+      'This will sign out the current account and clear locally cached data on this device.',
+      'Sign out',
+    );
+    if (!ok) return;
+    await this.sync.signOut({ eraseLocal: true, skipFlush: true });
+    this.lock.clearLockState();
+    this.unlocked.emit();
   }
 }

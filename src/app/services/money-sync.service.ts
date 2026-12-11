@@ -21,6 +21,7 @@ import {
   type MoneySnapshot,
   type MoneySyncLedger,
 } from '../domain/sync-merge';
+import { LockService } from './lock.service';
 import { MoneyStateService } from './money-state.service';
 import { MoneyStoreService, type MoneyStoreMutation } from './money-store.service';
 
@@ -29,6 +30,7 @@ export class MoneySyncService {
   private readonly cloudSync = inject(CloudSyncService);
   private readonly store = inject(MoneyStoreService);
   private readonly state = inject(MoneyStateService);
+  private readonly lock = inject(LockService);
   private readonly themeSvc = inject(ThemeService);
 
   private ledgerQueue: Promise<void> = Promise.resolve();
@@ -36,7 +38,7 @@ export class MoneySyncService {
   private lastBatchesJson: Record<string, string> = {};
   private started = false;
 
-  start(): void {
+  async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
 
@@ -47,13 +49,14 @@ export class MoneySyncService {
       this.queueThemeChange();
     });
 
-    this.cloudSync.configure({
+    await this.cloudSync.configure({
       appId: 'money-manager',
       requireEncryption: true,
       exportChunks: chunkIds => this.exportChunks(chunkIds),
       mergeChunks: chunks => this.mergeChunks(chunks),
       clearLocalData: async () => {
         this.themeSvc.setTheme('system', { silent: true });
+        this.lock.clearLockState();
         await this.state.clearLocalOnSignOut();
         this.lastRulesJson = {};
         this.lastBatchesJson = {};

@@ -201,7 +201,7 @@ export class MoneyStateService {
   }
 
   async clearLocalOnSignOut(): Promise<void> {
-    await this.store.eraseAll({ silent: true });
+    await this.store.eraseAll({ silent: true, clearLock: true });
     this.tx.set([]);
     this.rules.set({});
     this.categories.set(structuredClone(DEFAULT_CATEGORIES));

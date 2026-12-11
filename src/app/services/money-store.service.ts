@@ -141,11 +141,16 @@ export class MoneyStoreService {
     return data;
   }
 
-  /** Clears every local record. This device's lock stays, so erasing or sign-out can't remove it. */
-  eraseAll(_opts?: { silent?: boolean }): Promise<void> {
+  /** Clears every local record. Preserves this device's lock unless clearLock is true (sign-out / user switch). */
+  eraseAll(opts?: { silent?: boolean; clearLock?: boolean }): Promise<void> {
+    const clearLock = Boolean(opts?.clearLock);
     return this.db.run(['tx', 'kv'], 'readwrite', t => {
       t.objectStore('tx').clear();
       const kv = t.objectStore('kv');
+      if (clearLock) {
+        kv.clear();
+        return;
+      }
       const lockReq = kv.get('lock') as IDBRequest<LockRecord | undefined>;
       lockReq.onsuccess = () => {
         kv.clear();

@@ -85,6 +85,7 @@ export interface ImportBatch {
 
 export interface LockRecord {
   userId: Uint8Array;
+  ownerUserId?: string;
   credentialId?: ArrayBuffer;
   salt?: Uint8Array;
   hash?: string;

@@ -30,8 +30,8 @@ export const appConfig: ApplicationConfig = {
       const lock = inject(LockService);
       const state = inject(MoneyStateService);
       const sync = inject(MoneySyncService);
+      await sync.start();
       await lock.init();
-      sync.start();
       if (lock.isOn()) {
         void lock.untilUnlocked();
       } else {
