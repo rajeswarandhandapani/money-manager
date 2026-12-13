@@ -8,7 +8,7 @@ export const DEFAULT_CATEGORIES: CategoryMap = {
   Food: ['Groceries', 'Snacks & Ice Cream', 'Temple Food'],
   Dining: ['Restaurants', 'Fast Food', 'Coffee & Tea'],
   Household: ['Supplies', 'Toiletries & Skincare', 'Mixed Store Run', 'Home & Garden', 'Furniture', 'Electronics', 'Office & Postage'],
-  Clothing: ['Adult Clothing & Shoes', 'Kids Clothing & Shoes'],
+  'Clothing & Accessories': ['Adult Clothing & Shoes', 'Kids Clothing & Shoes', 'Jewelry & Watches', 'Bags & Accessories'],
   'Personal Care': ['Haircuts'],
   Children: ['School', 'Classes', 'Sports Gear', 'Toys', 'Birthday Parties'],
   Transport: ['Fuel', 'Bus', 'Parking & Tolls'],

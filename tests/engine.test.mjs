@@ -480,8 +480,70 @@ test('category upgrade leaves already-moved data alone when run twice', async ()
 
 test('every category has a name the new list knows, and there is one Savings home', () => {
   assert.equal(Object.keys(CATS).length, 17);
-  assert.equal(Object.values(CATS).flat().length, 67);
+  assert.equal(Object.values(CATS).flat().length, 69);
+  assert.deepEqual(CATS['Clothing & Accessories'], [
+    'Adult Clothing & Shoes',
+    'Kids Clothing & Shoes',
+    'Jewelry & Watches',
+    'Bags & Accessories',
+  ]);
   assert.deepEqual(CATS.Savings, ['India Remittance']);
+});
+
+test('v4 upgrade renames Clothing to Clothing & Accessories across rows, rules, categories, and budgets', async () => {
+  const { migrateClothingCategory } = await import('../src/app/domain/migrate.ts');
+  const row = (id, desc, cat, sub, extra = {}) => ({ id, desc, kind: 'expense', cat, sub, cents: 100, ...extra });
+  const out = migrateClothingCategory({
+    tx: [
+      row('a', 'GAP', 'Clothing', 'Adult Clothing & Shoes'),
+      row('b', 'CARTERS', 'Clothing', 'Kids Clothing & Shoes'),
+      row('c', 'MARKET', 'Food', 'Groceries'),
+      row('d', 'SPLIT PART', 'Household', 'Supplies', {
+        splitParent: row('p', 'DEPT STORE', 'Clothing', 'Adult Clothing & Shoes'),
+      }),
+    ],
+    rules: {
+      GAP: { key: 'GAP', votes: { 'Clothing\u0000Adult Clothing & Shoes': 2 }, manual: { kind: 'expense', cat: 'Clothing', sub: 'Adult Clothing & Shoes', rowId: 'a' } },
+      MARKET: { key: 'MARKET', votes: { 'Food\u0000Groceries': 5 }, manual: null },
+    },
+    categories: {
+      Household: ['Supplies'],
+      Clothing: ['Adult Clothing & Shoes', 'Kids Clothing & Shoes', 'Sarees'],
+      'Personal Care': ['Haircuts'],
+    },
+    budgets: { Clothing: 20000, Food: 50000 },
+  });
+
+  assert.equal(out.changedTx.length, 3);
+  assert.deepEqual(out.changedTx.map(r => r.id), ['a', 'b', 'd']);
+  assert.equal(out.tx.find(r => r.id === 'a').cat, 'Clothing & Accessories');
+  assert.equal(out.tx.find(r => r.id === 'b').cat, 'Clothing & Accessories');
+  assert.equal(out.tx.find(r => r.id === 'c').cat, 'Food');
+  assert.equal(out.tx.find(r => r.id === 'd').splitParent.cat, 'Clothing & Accessories');
+
+  assert.equal(out.rulesChanged, true);
+  assert.deepEqual(out.rules.GAP.votes, { 'Clothing & Accessories\u0000Adult Clothing & Shoes': 2 });
+  assert.equal(out.rules.GAP.manual.cat, 'Clothing & Accessories');
+  assert.deepEqual(out.rules.MARKET.votes, { 'Food\u0000Groceries': 5 });
+
+  assert.equal(out.categoriesChanged, true);
+  assert.deepEqual(Object.keys(out.categories), ['Household', 'Clothing & Accessories', 'Personal Care']);
+  assert.deepEqual(out.categories['Clothing & Accessories'], [
+    'Adult Clothing & Shoes',
+    'Kids Clothing & Shoes',
+    'Sarees',
+    'Jewelry & Watches',
+    'Bags & Accessories',
+  ]);
+
+  assert.equal(out.budgetsChanged, true);
+  assert.deepEqual(out.budgets, { 'Clothing & Accessories': 20000, Food: 50000 });
+
+  const again = migrateClothingCategory(out);
+  assert.equal(again.changedTx.length, 0);
+  assert.equal(again.rulesChanged, false);
+  assert.equal(again.categoriesChanged, false);
+  assert.equal(again.budgetsChanged, false);
 });
 
 test('a choice on one Walmart purchase does not change the other Walmart purchases', async () => {

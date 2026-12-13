@@ -12,7 +12,7 @@ import {
   learn,
   merchantOf,
 } from '../domain/classify';
-import { TAXONOMY, migrateData, pinMixedStores } from '../domain/migrate';
+import { TAXONOMY, migrateClothingCategory, migrateData, pinMixedStores } from '../domain/migrate';
 import type {
   BudgetMap,
   CategoryMap,
@@ -131,7 +131,7 @@ export class MoneyStateService {
     return wb ? wb.categories : this.categories();
   });
 
-  /** Moves saved data from v1/v2 category taxonomy to v3 once, preserving a backup copy in kv. */
+  /** Moves saved data from earlier category taxonomies to the current one, preserving a v1 backup copy in kv. */
   async upgradeCategories(): Promise<void> {
     const from = (await this.store.getKv<number>('taxonomy')) || 1;
     if (from >= TAXONOMY) return;
@@ -150,7 +150,17 @@ export class MoneyStateService {
       await this.store.setKv('categories', after.categories);
       await this.store.setKv('budgets', after.budgets);
     } else if (hasData) {
-      await this.store.setKv('rules', pinMixedStores(before.rules || {}));
+      const pinnedRules = from < 3 ? pinMixedStores(before.rules || {}) : before.rules || {};
+      const after = migrateClothingCategory({
+        tx: before.tx,
+        rules: pinnedRules,
+        categories: before.categories,
+        budgets: before.budgets,
+      });
+      if (after.changedTx.length) await this.store.putTx(after.changedTx);
+      if (from < 3 || after.rulesChanged) await this.store.setKv('rules', after.rules);
+      if (after.categoriesChanged && after.categories) await this.store.setKv('categories', after.categories);
+      if (after.budgetsChanged) await this.store.setKv('budgets', after.budgets);
     }
     await this.store.setKv('taxonomy', TAXONOMY);
   }
@@ -178,6 +188,7 @@ export class MoneyStateService {
   }
 
   async reloadFromStore(): Promise<void> {
+    await this.upgradeCategories();
     const [allTx, rules, cats, profiles, batches, deleted, budgets] = await Promise.all([
       this.store.allTx(),
       this.store.getKv<RuleMap>('rules'),

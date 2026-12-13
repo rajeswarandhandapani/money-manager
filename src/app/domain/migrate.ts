@@ -3,12 +3,14 @@
 import { DEFAULT_CATEGORIES } from './classify';
 import type { BudgetMap, CategoryMap, MerchantRule, RuleMap, TransactionRow } from './models';
 
-export const TAXONOMY = 3;
+export const TAXONOMY = 4;
 
+const CLOTHING = 'Clothing & Accessories';
 const VT = 'Vacation & Travel';
 const GL = 'Government & Legal';
-const ADULT: [string, string] = ['Clothing', 'Adult Clothing & Shoes'];
-const KIDS: [string, string] = ['Clothing', 'Kids Clothing & Shoes'];
+const ADULT: [string, string] = [CLOTHING, 'Adult Clothing & Shoes'];
+const KIDS: [string, string] = [CLOTHING, 'Kids Clothing & Shoes'];
+const JEWELRY: [string, string] = [CLOTHING, 'Jewelry & Watches'];
 const OFFICE: [string, string] = ['Household', 'Office & Postage'];
 const SERVICE: [string, string] = ['Car', 'Service & Repairs'];
 const LICENSES: [string, string] = [GL, 'Licenses & IDs'];
@@ -75,7 +77,7 @@ const MOVES: Record<string, Record<string, [string, string]>> = {
   PersonalCare: {
     AdultClothing: ADULT,
     Shoes: ADULT,
-    'Jewelry/Watches': ADULT,
+    'Jewelry/Watches': JEWELRY,
     Laundry: ['Household', 'Supplies'],
     'Salon/Haircuts': ['Personal Care', 'Haircuts'],
     'Salon/Haircuts(GreatClips)': ['Personal Care', 'Haircuts'],
@@ -140,6 +142,7 @@ const BUDGET_MOVES: Record<string, string> = {
   Travel: VT,
   Vacation: VT,
   PersonalCare: 'Personal Care',
+  Clothing: CLOTHING,
   Gifts: 'Gifts & Giving',
   WorkEducation: 'Work & Education',
   IdentityLegal: GL,
@@ -151,6 +154,7 @@ const FAST_FOOD =
 const COFFEE = /STARBUCKS|DUNKIN|COFFEE|\bCAFE\b|CAFE$/i;
 
 function target(cat: string, sub: string, text: string): [string, string] | null {
+  if (cat === 'Clothing') return [CLOTHING, sub];
   if (cat === 'Dining' && sub === 'DiningOut') {
     return ['Dining', FAST_FOOD.test(text) ? 'Fast Food' : COFFEE.test(text) ? 'Coffee & Tea' : 'Restaurants'];
   }
@@ -221,10 +225,12 @@ export function migrateData({
   const nextCategories = structuredClone(DEFAULT_CATEGORIES);
   for (const [cat, subs] of Object.entries(categories || {})) {
     for (const sub of subs) {
-      const known = target(cat, sub, '') || (nextCategories[cat]?.includes(sub) ? [cat, sub] : null);
-      if (known) continue;
-      nextCategories[cat] = nextCategories[cat] || [];
-      nextCategories[cat].push(sub);
+      const mapped = target(cat, sub, '');
+      const destCat = mapped ? mapped[0] : cat;
+      const destSub = mapped ? mapped[1] : sub;
+      if (nextCategories[destCat]?.includes(destSub)) continue;
+      nextCategories[destCat] = nextCategories[destCat] || [];
+      nextCategories[destCat].push(destSub);
     }
   }
 
@@ -235,4 +241,124 @@ export function migrateData({
   }
 
   return { tx: tx.map(moveRow), rules: nextRules, categories: nextCategories, budgets: nextBudgets };
+}
+
+function renameClothingRow(row: TransactionRow): { row: TransactionRow; changed: boolean } {
+  let changed = false;
+  let next = row;
+  if (row.cat === 'Clothing') {
+    next = { ...next, cat: CLOTHING };
+    changed = true;
+  }
+  if (row.splitParent?.cat === 'Clothing') {
+    next = { ...next, splitParent: { ...row.splitParent, cat: CLOTHING } };
+    changed = true;
+  }
+  return { row: next, changed };
+}
+
+/** Incremental v3 -> v4 upgrade: renames "Clothing" to "Clothing & Accessories" and adds accessory subcategories. */
+export function migrateClothingCategory({
+  tx = [],
+  rules,
+  categories,
+  budgets,
+}: {
+  tx?: TransactionRow[];
+  rules?: RuleMap;
+  categories?: CategoryMap;
+  budgets?: BudgetMap;
+}): {
+  tx: TransactionRow[];
+  changedTx: TransactionRow[];
+  rules: RuleMap;
+  rulesChanged: boolean;
+  categories: CategoryMap | undefined;
+  categoriesChanged: boolean;
+  budgets: BudgetMap;
+  budgetsChanged: boolean;
+} {
+  const changedTx: TransactionRow[] = [];
+  const nextTx = tx.map(r => {
+    const res = renameClothingRow(r);
+    if (res.changed) changedTx.push(res.row);
+    return res.row;
+  });
+
+  let rulesChanged = false;
+  const nextRules: RuleMap = {};
+  for (const [key, rule] of Object.entries(rules || {})) {
+    let ruleModified = false;
+    const nextVotes: Record<string, number> = {};
+    for (const [vote, n] of Object.entries(rule.votes || {})) {
+      const [cat, sub] = vote.split('\u0000');
+      if (cat === 'Clothing') {
+        const mapped = `${CLOTHING}\u0000${sub}`;
+        nextVotes[mapped] = (nextVotes[mapped] || 0) + n;
+        ruleModified = true;
+      } else {
+        nextVotes[vote] = (nextVotes[vote] || 0) + n;
+      }
+    }
+    let nextManual = rule.manual;
+    if (rule.manual?.cat === 'Clothing') {
+      nextManual = { ...rule.manual, cat: CLOTHING };
+      ruleModified = true;
+    }
+    if (ruleModified) {
+      rulesChanged = true;
+      nextRules[key] = { ...rule, votes: nextVotes, manual: nextManual };
+    } else {
+      nextRules[key] = rule;
+    }
+  }
+
+  let categoriesChanged = false;
+  let nextCategories: CategoryMap | undefined = categories;
+  if (categories && ('Clothing' in categories || CLOTHING in categories)) {
+    const mergedSubs: string[] = [];
+    const addSub = (s: string) => {
+      if (s && !mergedSubs.includes(s)) mergedSubs.push(s);
+    };
+    for (const s of categories['Clothing'] || []) addSub(s);
+    for (const s of categories[CLOTHING] || []) addSub(s);
+    for (const s of DEFAULT_CATEGORIES[CLOTHING] || []) addSub(s);
+
+    const rebuilt: CategoryMap = {};
+    let inserted = false;
+    for (const [cat, subs] of Object.entries(categories)) {
+      if (cat === 'Clothing' || cat === CLOTHING) {
+        if (!inserted) {
+          rebuilt[CLOTHING] = mergedSubs;
+          inserted = true;
+        }
+      } else {
+        rebuilt[cat] = subs;
+      }
+    }
+    const prevSubs = categories[CLOTHING] || [];
+    if ('Clothing' in categories || mergedSubs.length !== prevSubs.length || mergedSubs.some((s, i) => s !== prevSubs[i])) {
+      categoriesChanged = true;
+      nextCategories = rebuilt;
+    }
+  }
+
+  let budgetsChanged = false;
+  const nextBudgets: BudgetMap = { ...(budgets || {}) };
+  if ('Clothing' in nextBudgets) {
+    nextBudgets[CLOTHING] = (nextBudgets[CLOTHING] || 0) + nextBudgets['Clothing'];
+    delete nextBudgets['Clothing'];
+    budgetsChanged = true;
+  }
+
+  return {
+    tx: nextTx,
+    changedTx,
+    rules: nextRules,
+    rulesChanged,
+    categories: nextCategories,
+    categoriesChanged,
+    budgets: nextBudgets,
+    budgetsChanged,
+  };
 }
