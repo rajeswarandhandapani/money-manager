@@ -159,7 +159,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('request', r => { if (!/^(http:\/\/localhost|https:\/\/sync\.rajeswarandhandapani\.com|blob:|data:)/.test(r.url())) external.push(r.url()); });
-  const NAV_LABELS = { dashboard: 'Dashboard', tx: 'Transactions', import: 'Import', data: 'Data' };
+  const NAV_LABELS = { dashboard: 'Dashboard', tx: 'Transactions', import: 'Import', categories: 'Categories', data: 'Data' };
   const nav = v => page.locator('nav button', { hasText: NAV_LABELS[v] }).click();
   const kpi = id => page.locator(`#kpi-${id} b`).textContent();
   const step = name => console.log(`  ok  ${name}`);
@@ -249,7 +249,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   step('wrong passphrase is refused on reload unlock and valid passphrase restores data');
 
   await page.waitForSelector('.dash .chart-plot svg');
-  assert.equal(await page.locator('nav button').count(), 4);
+  assert.equal(await page.locator('nav button').count(), 5);
   assert.equal(await page.locator('.dash .chart').count(), 4);
   for (const title of ['Income and expense, last 12 months', 'Share of income, last 12 months', 'Where the money went over time', 'Spending pace through the month', 'By category', 'By account', 'Top merchants', 'Top subcategories']) {
     assert.equal(await page.getByRole('heading', { name: title }).count(), 1, title);
@@ -625,6 +625,28 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   assert.equal(await kpi('spent'), '$130.00');
   step('a saved split can be edited and undone, and the total stays the same');
 
+  await nav('categories');
+  await page.waitForSelector('#category-list');
+  await page.click('#add-category-btn');
+  await page.locator('dialog input').fill('Pets');
+  await page.locator('dialog').getByRole('button', { name: 'Add' }).click();
+  await page.locator('[data-category="Pets"]').waitFor();
+  await page.getByLabel('New subcategory in Pets', { exact: true }).fill('Vet');
+  await page.getByLabel('Add subcategory to Pets', { exact: true }).click();
+  await page.locator('[data-category="Pets"]', { hasText: 'Vet' }).waitFor();
+  await page.getByLabel('Rename Vet in Pets', { exact: true }).click();
+  await page.locator('dialog input').fill('Vet Care');
+  await page.locator('dialog').getByRole('button', { name: 'Rename' }).click();
+  await page.locator('[data-category="Pets"]', { hasText: 'Vet Care' }).waitFor();
+  await page.getByLabel('Move Vet Care from Pets', { exact: true }).click();
+  await page.getByLabel('Destination category', { exact: true }).selectOption('Household');
+  await page.click('#move-sub-confirm');
+  await page.locator('[data-category="Household"]', { hasText: 'Vet Care' }).waitFor();
+  await page.getByLabel('Delete Pets', { exact: true }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+  await page.locator('[data-category="Pets"]').waitFor({ state: 'detached' });
+  step('Categories tab adds, renames, moves, and deletes categories and subcategories');
+
   await nav('data');
   await page.getByRole('button', { name: 'Remove Vacation & Travel', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Removed Vacation'));
@@ -660,7 +682,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.waitForSelector('#kpi-spent');
 
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const v of ['dashboard', 'tx', 'import', 'data']) {
+  for (const v of ['dashboard', 'tx', 'import', 'categories', 'data']) {
     await nav(v);
     await page.waitForTimeout(200);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);

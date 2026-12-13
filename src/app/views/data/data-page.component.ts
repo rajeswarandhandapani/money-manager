@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { csvCell } from '../../domain/format';
 import type { ImportBatch } from '../../domain/models';
 import { CloudSyncCardComponent } from '../../kit/cloud-sync-card.component';
@@ -15,7 +16,7 @@ import { MoneyStoreService } from '../../services/money-store.service';
   selector: 'mm-data-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CloudSyncCardComponent],
+  imports: [CloudSyncCardComponent, RouterLink],
   template: `
     <h1 class="text-2xl font-bold tracking-tight mb-4">Data & Settings</h1>
 
@@ -148,7 +149,10 @@ import { MoneyStoreService } from '../../services/money-store.service';
         <div class="card-body p-4 gap-2">
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-base font-bold">Categories</h2>
-            <button type="button" class="btn btn-ghost btn-xs" (click)="addCategory()">+ Add category</button>
+            <div class="flex items-center gap-1">
+              <button type="button" class="btn btn-ghost btn-xs" (click)="addCategory()">+ Add category</button>
+              <a routerLink="/categories" class="btn btn-ghost btn-xs">Manage all →</a>
+            </div>
           </div>
           @if (!unusedCategories().length) {
             <p class="text-sm opacity-70">Every category is currently in use.</p>

@@ -3,6 +3,15 @@ import { Router } from '@angular/router';
 import { requestPersist } from '../kit/idb';
 import { ToastService } from '../kit/toast.service';
 import {
+  type CategoryMutationResult,
+  type ReassignTarget,
+  deleteCategory as domainDeleteCategory,
+  deleteSubcategory as domainDeleteSubcategory,
+  moveSubcategory as domainMoveSubcategory,
+  renameCategory as domainRenameCategory,
+  renameSubcategory as domainRenameSubcategory,
+} from '../domain/categories';
+import {
   DEFAULT_CATEGORIES,
   type SplitPartInput,
   applyAmount,
@@ -248,43 +257,168 @@ export class MoneyStateService {
     await this.store.setKv('categories', cats);
   }
 
-  async addCategory(name: string, usePending = false): Promise<void> {
-    if (usePending) {
-      const cats = this.pendingCategories();
-      if (cats === this.categories()) {
-        await this.saveCategories({ ...cats, [name]: [] });
-      } else {
-        cats[name] = [];
-      }
-      return;
-    }
-    await this.saveCategories({ ...this.categories(), [name]: [] });
+  private categoryState() {
+    return {
+      tx: this.tx(),
+      rules: this.rules(),
+      categories: this.categories(),
+      budgets: this.budgets(),
+    };
   }
 
-  async addSub(cat: string, sub: string, usePending = false): Promise<void> {
+  private async applyCategoryMutation(res: CategoryMutationResult): Promise<void> {
+    if (res.changedTx.length) {
+      await this.store.putTx(res.changedTx);
+      this.tx.set(res.tx);
+    }
+    if (res.rulesChanged) {
+      this.rules.set(res.rules);
+      await this.store.setKv('rules', res.rules);
+    }
+    await this.saveCategories(res.categories);
+    if (res.budgetsChanged) {
+      this.budgets.set(res.budgets);
+      await this.store.setKv('budgets', res.budgets);
+    }
+  }
+
+  async addCategory(rawName: string, usePending = false): Promise<boolean> {
+    const name = rawName.trim();
+    if (!name) return false;
+    if (name.toLowerCase() === 'savings') {
+      this.toast.show('"Savings" is reserved.');
+      return false;
+    }
+    const target = usePending ? this.pendingCategories() : this.categories();
+    const existing = Object.keys(target).find(c => c.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      this.toast.show(`Category "${existing}" already exists.`);
+      return false;
+    }
     if (usePending) {
-      const cats = this.pendingCategories();
-      if (cats === this.categories()) {
-        await this.saveCategories({ ...cats, [cat]: [...(cats[cat] || []), sub] });
+      if (target === this.categories()) {
+        await this.saveCategories({ ...target, [name]: [] });
       } else {
-        cats[cat] = [...(cats[cat] || []), sub];
+        target[name] = [];
       }
-      return;
+      return true;
+    }
+    await this.saveCategories({ ...this.categories(), [name]: [] });
+    return true;
+  }
+
+  async addSub(cat: string, rawSub: string, usePending = false): Promise<boolean> {
+    const sub = rawSub.trim();
+    if (!sub) return false;
+    const target = usePending ? this.pendingCategories() : this.categories();
+    const existing = (target[cat] || []).find(s => s.toLowerCase() === sub.toLowerCase());
+    if (existing) {
+      this.toast.show(`"${existing}" already exists in ${cat}.`);
+      return false;
+    }
+    if (usePending) {
+      if (target === this.categories()) {
+        await this.saveCategories({ ...target, [cat]: [...(target[cat] || []), sub] });
+      } else {
+        target[cat] = [...(target[cat] || []), sub];
+      }
+      return true;
     }
     const cur = this.categories();
     await this.saveCategories({ ...cur, [cat]: [...(cur[cat] || []), sub] });
+    return true;
+  }
+
+  async renameCategory(oldCat: string, newCat: string): Promise<boolean> {
+    try {
+      const res = domainRenameCategory(this.categoryState(), oldCat, newCat);
+      if (res.categories === this.categories()) return false;
+      await this.applyCategoryMutation(res);
+      const count = res.changedTx.length;
+      this.toast.show(
+        count
+          ? `Renamed to ${newCat.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
+          : `Renamed to ${newCat.trim()}.`,
+      );
+      return true;
+    } catch (err) {
+      this.toast.show((err as Error).message);
+      return false;
+    }
+  }
+
+  async renameSubcategory(cat: string, oldSub: string, newSub: string): Promise<boolean> {
+    try {
+      const res = domainRenameSubcategory(this.categoryState(), cat, oldSub, newSub);
+      if (res.categories === this.categories()) return false;
+      await this.applyCategoryMutation(res);
+      const count = res.changedTx.length;
+      this.toast.show(
+        count
+          ? `Renamed to ${newSub.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
+          : `Renamed to ${newSub.trim()}.`,
+      );
+      return true;
+    } catch (err) {
+      this.toast.show((err as Error).message);
+      return false;
+    }
+  }
+
+  async moveSubcategory(fromCat: string, sub: string, toCat: string): Promise<boolean> {
+    try {
+      const res = domainMoveSubcategory(this.categoryState(), fromCat, sub, toCat);
+      if (res.categories === this.categories()) return false;
+      await this.applyCategoryMutation(res);
+      const count = res.changedTx.length;
+      this.toast.show(
+        count
+          ? `Moved ${sub} to ${toCat} (${count} transaction${count === 1 ? '' : 's'} updated).`
+          : `Moved ${sub} to ${toCat}.`,
+      );
+      return true;
+    } catch (err) {
+      this.toast.show((err as Error).message);
+      return false;
+    }
+  }
+
+  async deleteSubcategory(cat: string, sub: string, reassignTo?: ReassignTarget): Promise<boolean> {
+    try {
+      const res = domainDeleteSubcategory(this.categoryState(), cat, sub, reassignTo);
+      await this.applyCategoryMutation(res);
+      const count = res.changedTx.length;
+      this.toast.show(
+        count && reassignTo
+          ? `Removed ${sub} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
+          : `Removed ${sub}.`,
+      );
+      return true;
+    } catch (err) {
+      this.toast.show((err as Error).message);
+      return false;
+    }
+  }
+
+  async deleteCategory(cat: string, reassignTo?: ReassignTarget): Promise<boolean> {
+    try {
+      const res = domainDeleteCategory(this.categoryState(), cat, reassignTo);
+      await this.applyCategoryMutation(res);
+      const count = res.changedTx.length;
+      this.toast.show(
+        count && reassignTo
+          ? `Removed ${cat} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
+          : `Removed ${cat}.`,
+      );
+      return true;
+    } catch (err) {
+      this.toast.show((err as Error).message);
+      return false;
+    }
   }
 
   async removeCategory(name: string): Promise<void> {
-    const { [name]: _dropped, ...rest } = this.categories();
-    await this.saveCategories(rest);
-    const b = this.budgets();
-    if (b[name]) {
-      const { [name]: _droppedBudget, ...nextBudgets } = b;
-      this.budgets.set(nextBudgets);
-      await this.store.setKv('budgets', nextBudgets);
-    }
-    this.toast.show(`Removed ${name}.`);
+    await this.deleteCategory(name);
   }
 
   /* ---------- Import & Pending ---------- */

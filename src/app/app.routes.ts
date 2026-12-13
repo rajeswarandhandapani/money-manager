@@ -13,6 +13,11 @@ export const routes: Routes = [
     loadComponent: () => import('./views/import/import-page.component').then(m => m.ImportPageComponent),
   },
   {
+    path: 'categories',
+    loadComponent: () =>
+      import('./views/categories/categories-page.component').then(m => m.CategoriesPageComponent),
+  },
+  {
     path: 'data',
     loadComponent: () => import('./views/data/data-page.component').then(m => m.DataPageComponent),
   },

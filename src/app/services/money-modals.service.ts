@@ -8,6 +8,7 @@ export interface PromptOptions {
   type?: 'text' | 'password';
   action?: string;
   note?: string;
+  initial?: string;
 }
 
 export interface PromptRequest extends PromptOptions {
@@ -47,7 +48,7 @@ export class MoneyModalsService {
     if (this.promptState()) {
       this.promptState()!.resolve(null);
     }
-    this.promptValue.set('');
+    this.promptValue.set(opts.initial || '');
     return new Promise(resolve => {
       this.promptState.set({ title, ...opts, resolve });
     });

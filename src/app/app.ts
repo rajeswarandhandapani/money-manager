@@ -13,6 +13,7 @@ const NAV_ITEMS: KitNavItem[] = [
   { label: 'Dashboard', path: '/', exact: true },
   { label: 'Transactions', path: '/tx' },
   { label: 'Import', path: '/import' },
+  { label: 'Categories', path: '/categories' },
   { label: 'Data', path: '/data' },
 ];
 

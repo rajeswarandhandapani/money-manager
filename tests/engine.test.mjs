@@ -7,6 +7,14 @@ import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, eval
 import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings } from '../src/app/domain/report.ts';
 import { newRecoveryCode, hashCode } from '../src/app/domain/lock-crypto.ts';
 import {
+  categoryUsage,
+  deleteCategory,
+  deleteSubcategory,
+  moveSubcategory,
+  renameCategory,
+  renameSubcategory,
+} from '../src/app/domain/categories.ts';
+import {
   RULES_CHUNK_ID,
   SETTINGS_CHUNK_ID,
   buildMoneyChunks,
@@ -751,4 +759,130 @@ test('sync-merge.ts: chunks transactions monthly and merges multi-device edits, 
   assert.deepEqual(merged.categories['TravelLocal'], ['Trips']);
   assert.equal(merged.batches.length, 2);
   assert.equal(merged.uiPrefs?.theme, 'dim');
+});
+
+test('categories domain: usage, rename, move, merge, and delete with reassignment', () => {
+  const row = (id, cat, sub, kind = 'expense', extra = {}) => ({
+    id,
+    account: 'Chase',
+    accountType: 'card',
+    date: '2026-10-05',
+    desc: id.toUpperCase(),
+    cents: 1000,
+    bankCategory: '',
+    bankType: '',
+    kind,
+    cat,
+    sub,
+    needsReview: false,
+    edited: true,
+    ...extra,
+  });
+
+  const baseState = () => ({
+    tx: [
+      row('t1', 'Food', 'Groceries'),
+      row('t2', 'Food', 'Snacks'),
+      row('t3', 'Household', 'Supplies', 'expense', { splitParent: row('p1', 'Food', 'Snacks') }),
+      row('t4', 'Savings', 'India Remittance', 'savings'),
+      row('t5', '', '', 'transfer'),
+    ],
+    rules: {
+      MKT: {
+        key: 'MKT',
+        votes: { 'Food\u0000Groceries': 3, 'Food\u0000Snacks': 1 },
+        manual: { kind: 'expense', cat: 'Food', sub: 'Snacks', rowId: 't2' },
+      },
+      SEND: {
+        key: 'SEND',
+        votes: {},
+        manual: { kind: 'savings', cat: 'Savings', sub: 'India Remittance', rowId: 't4' },
+      },
+    },
+    categories: {
+      Food: ['Groceries', 'Snacks'],
+      Household: ['Supplies'],
+      Unused: ['EmptySub'],
+      Savings: ['India Remittance', 'Emergency'],
+    },
+    budgets: { Food: 40000, Unused: 5000 },
+  });
+
+  // Usage counts expenses and savings, ignores transfers
+  const usage = categoryUsage(baseState().tx);
+  assert.deepEqual(usage.byCat, { Food: 2, Household: 1, Savings: 1 });
+  assert.deepEqual(usage.bySub, {
+    Food: { Groceries: 1, Snacks: 1 },
+    Household: { Supplies: 1 },
+    Savings: { 'India Remittance': 1 },
+  });
+
+  // Rename category cascades to tx, splitParent, rules, budgets, preserving key order
+  const renamedCat = renameCategory(baseState(), 'Food', 'Groceries & Food');
+  assert.deepEqual(Object.keys(renamedCat.categories), ['Groceries & Food', 'Household', 'Unused', 'Savings']);
+  assert.deepEqual(renamedCat.changedTx.map(r => r.id), ['t1', 't2', 't3']);
+  assert.equal(renamedCat.tx.find(r => r.id === 't1').cat, 'Groceries & Food');
+  assert.equal(renamedCat.tx.find(r => r.id === 't3').splitParent.cat, 'Groceries & Food');
+  assert.equal(renamedCat.rules.MKT.manual.cat, 'Groceries & Food');
+  assert.equal(renamedCat.rules.MKT.votes['Groceries & Food\u0000Groceries'], 3);
+  assert.deepEqual(renamedCat.budgets, { 'Groceries & Food': 40000, Unused: 5000 });
+  assert.throws(() => renameCategory(baseState(), 'Savings', 'Reserve'));
+  assert.throws(() => renameCategory(baseState(), 'Food', 'household'));
+
+  // Rename subcategory cascades to tx, splitParent, rules
+  const renamedSub = renameSubcategory(baseState(), 'Food', 'Snacks', 'Treats');
+  assert.deepEqual(renamedSub.categories.Food, ['Groceries', 'Treats']);
+  assert.deepEqual(renamedSub.changedTx.map(r => r.id), ['t2', 't3']);
+  assert.equal(renamedSub.tx.find(r => r.id === 't2').sub, 'Treats');
+  assert.equal(renamedSub.tx.find(r => r.id === 't3').splitParent.sub, 'Treats');
+  assert.equal(renamedSub.rules.MKT.manual.sub, 'Treats');
+  assert.equal(renamedSub.rules.MKT.votes['Food\u0000Treats'], 1);
+  assert.throws(() => renameSubcategory(baseState(), 'Food', 'Snacks', 'groceries'));
+
+  // Move subcategory across expense categories (and merge if target already has it)
+  const moved = moveSubcategory(baseState(), 'Food', 'Snacks', 'Household');
+  assert.deepEqual(moved.categories.Food, ['Groceries']);
+  assert.deepEqual(moved.categories.Household, ['Supplies', 'Snacks']);
+  assert.deepEqual(moved.changedTx.map(r => r.id), ['t2', 't3']);
+  assert.equal(moved.tx.find(r => r.id === 't2').cat, 'Household');
+  assert.equal(moved.rules.MKT.manual.cat, 'Household');
+  assert.equal(moved.rules.MKT.votes['Household\u0000Snacks'], 1);
+  assert.throws(() => moveSubcategory(baseState(), 'Food', 'Snacks', 'Savings'));
+
+  // Delete unused subcategory drops it and cleans up stale rules
+  const delUnusedSub = deleteSubcategory(baseState(), 'Unused', 'EmptySub');
+  assert.deepEqual(delUnusedSub.categories.Unused, []);
+  assert.equal(delUnusedSub.changedTx.length, 0);
+
+  // Delete in-use subcategory requires reassignment
+  assert.throws(() => deleteSubcategory(baseState(), 'Food', 'Snacks'));
+  const delInUseSub = deleteSubcategory(baseState(), 'Food', 'Snacks', { cat: 'Household', sub: 'Supplies' });
+  assert.deepEqual(delInUseSub.categories.Food, ['Groceries']);
+  assert.equal(delInUseSub.tx.find(r => r.id === 't2').cat, 'Household');
+  assert.equal(delInUseSub.tx.find(r => r.id === 't2').sub, 'Supplies');
+  assert.equal(delInUseSub.rules.MKT.manual.cat, 'Household');
+  assert.equal(delInUseSub.rules.MKT.manual.sub, 'Supplies');
+
+  // Savings subcategory delete with reassignment, and blocking last Savings sub
+  const delSavingsSub = deleteSubcategory(baseState(), 'Savings', 'India Remittance', {
+    cat: 'Savings',
+    sub: 'Emergency',
+  });
+  assert.deepEqual(delSavingsSub.categories.Savings, ['Emergency']);
+  assert.equal(delSavingsSub.tx.find(r => r.id === 't4').sub, 'Emergency');
+  assert.equal(delSavingsSub.rules.SEND.manual.sub, 'Emergency');
+  assert.throws(() => deleteSubcategory(delSavingsSub, 'Savings', 'Emergency'));
+
+  // Delete unused category drops budget; delete in-use category reassigns tx & rules
+  const delUnusedCat = deleteCategory(baseState(), 'Unused');
+  assert.equal(delUnusedCat.categories.Unused, undefined);
+  assert.equal(delUnusedCat.budgets.Unused, undefined);
+  assert.throws(() => deleteCategory(baseState(), 'Food'));
+  assert.throws(() => deleteCategory(baseState(), 'Savings'));
+  const delInUseCat = deleteCategory(baseState(), 'Food', { cat: 'Household', sub: 'Supplies' });
+  assert.equal(delInUseCat.categories.Food, undefined);
+  assert.equal(delInUseCat.budgets.Food, undefined);
+  assert.equal(delInUseCat.tx.filter(r => r.cat === 'Food').length, 0);
+  assert.equal(delInUseCat.tx.filter(r => r.cat === 'Household' && r.sub === 'Supplies').length, 3);
+  assert.equal(delInUseCat.rules.MKT.manual.cat, 'Household');
 });
