@@ -277,7 +277,11 @@ export class ImportPageComponent {
     const P = this.state.pending();
     if (!P) return;
     const parent = row.splitParent || row;
-    const siblings = row.splitOf ? P.rows.filter(x => x.splitOf === row.splitOf) : [];
+    const siblings = row.splitOf
+      ? P.rows
+          .filter(x => x.splitOf === row.splitOf)
+          .sort((a, b) => (a.splitIndex ?? 0) - (b.splitIndex ?? 0))
+      : [];
     await this.modals.openSplit({
       parent,
       siblings,

@@ -8,7 +8,13 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { type SplitPartInput, isComplete } from '../domain/classify';
+import {
+  type SplitDraftBase,
+  type SplitDraftItem,
+  assembleSplitParts,
+  evaluateSplitDraft,
+  isComplete,
+} from '../domain/classify';
 import { fmt } from '../domain/format';
 import type { BudgetMap, CsvMapConfig, TransactionRow, TxKind } from '../domain/models';
 import { normalizeRows, parseAmount } from '../domain/parse';
@@ -18,11 +24,17 @@ import { ToastService } from '../kit/toast.service';
 import { MoneyModalsService } from '../services/money-modals.service';
 import { MoneyStateService } from '../services/money-state.service';
 
-interface SplitDraftPart {
+interface SplitItemForm {
+  id: number;
   desc: string;
   amount: string;
   cat: string;
   sub: string;
+}
+
+function parsePositiveCents(raw: string): number | null {
+  const n = parseAmount(raw);
+  return n !== null && n > 0 ? n : null;
 }
 
 function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean): void {
@@ -153,65 +165,139 @@ function todayIso(): string {
         <div class="modal-box max-w-xl flex flex-col gap-3">
           <div class="flex flex-wrap items-baseline justify-between gap-2">
             <h3 class="font-bold text-lg">Split {{ req.parent.desc }}</h3>
-            <span class="font-semibold text-sm tabular-nums">{{ fmt(Math.abs(req.parent.cents)) }}</span>
+            <span class="font-semibold text-sm opacity-80 tabular-nums">
+              Total {{ fmt(Math.abs(req.parent.cents)) }}
+            </span>
           </div>
-          <p id="split-summary" class="text-sm" [class.text-warning]="splitRemainingCents() !== 0">
-            @if (splitRemainingCents() === 0) {
-              fully assigned
-            } @else if (splitRemainingCents() > 0) {
-              {{ fmt(splitRemainingCents()) }} left
+
+          <!-- Base expense (pinned at top; amount auto-adjusts as split items are entered below) -->
+          <div
+            class="border rounded-lg p-3 flex flex-col gap-2 bg-base-200/60"
+            [class.border-primary]="splitEval().baseCents > 0"
+            [class.border-warning]="splitEval().baseCents === 0"
+            [class.border-error]="splitEval().baseCents < 0"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="badge badge-primary badge-sm">Base expense</span>
+                <span class="text-xs opacity-70">Adjusts automatically</span>
+              </div>
+              <span
+                id="split-base-amount"
+                class="font-bold text-base tabular-nums"
+                [class.text-error]="splitEval().baseCents < 0"
+                [class.text-warning]="splitEval().baseCents === 0"
+              >
+                {{ fmt(splitEval().baseCents) }}
+              </span>
+            </div>
+            <input
+              type="text"
+              class="input input-bordered input-sm w-full"
+              placeholder="Base expense description"
+              aria-label="Base description"
+              [value]="splitBase().desc"
+              (input)="updateSplitBase({ desc: $any($event.target).value })"
+            />
+            <div class="flex flex-wrap gap-2">
+              <select
+                class="select select-bordered select-sm flex-1 min-w-36"
+                aria-label="Base category"
+                (change)="updateSplitBase({ cat: $any($event.target).value, sub: '' })"
+              >
+                <option value="" [selected]="!splitBase().cat">— Category —</option>
+                @for (c of activeExpenseCats(); track c) {
+                  <option [value]="c" [selected]="splitBase().cat === c">{{ c }}</option>
+                }
+              </select>
+              <select
+                class="select select-bordered select-sm flex-1 min-w-36"
+                aria-label="Base subcategory"
+                [disabled]="!splitBase().cat"
+                (change)="updateSplitBase({ sub: $any($event.target).value })"
+              >
+                <option value="" [selected]="!splitBase().sub">— Subcategory —</option>
+                @for (s of subsFor(splitBase().cat); track s) {
+                  <option [value]="s" [selected]="splitBase().sub === s">{{ s }}</option>
+                }
+              </select>
+            </div>
+          </div>
+
+          <p
+            id="split-summary"
+            class="text-sm"
+            [class.text-error]="splitEval().baseCents < 0"
+            [class.text-warning]="splitEval().baseCents === 0"
+            [class.opacity-80]="splitEval().baseCents > 0"
+          >
+            @if (splitEval().baseCents < 0) {
+              {{ fmt(-splitEval().baseCents) }} over total
+            } @else if (splitEval().baseCents === 0) {
+              Base expense must be more than $0.00
             } @else {
-              {{ fmt(-splitRemainingCents()) }} too much
+              Splits: {{ fmt(splitEval().splitsCents) }} · Base left: {{ fmt(splitEval().baseCents) }}
             }
           </p>
 
-          <div class="flex flex-col gap-3 max-h-80 overflow-y-auto pr-1">
-            @for (part of splitParts(); track $index) {
+          <!-- Split items stacked below one by one -->
+          <div #splitList class="flex flex-col gap-2.5 max-h-72 overflow-y-auto pr-1">
+            @for (item of splitItems(); track item.id) {
               <div class="border border-base-300 rounded-lg p-3 flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold uppercase tracking-wide opacity-70">
+                    Split {{ $index + 1 }}
+                  </span>
+                  @if (splitItems().length > 1) {
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-xs text-error"
+                      [attr.aria-label]="'Remove split ' + ($index + 1)"
+                      (click)="removeSplitItem($index)"
+                    >
+                      Remove
+                    </button>
+                  }
+                </div>
                 <div class="flex flex-wrap gap-2 items-center">
                   <input
                     type="text"
                     class="input input-bordered input-sm flex-1 min-w-40"
-                    placeholder="Part description"
-                    [attr.aria-label]="'Part ' + ($index + 1) + ' description'"
-                    [value]="part.desc"
-                    (input)="updateSplitPart($index, { desc: $any($event.target).value })"
+                    placeholder="Item description"
+                    [attr.aria-label]="'Split ' + ($index + 1) + ' description'"
+                    [value]="item.desc"
+                    (input)="updateSplitItem($index, { desc: $any($event.target).value })"
                   />
                   <input
                     type="text"
                     inputmode="decimal"
                     class="input input-bordered input-sm w-28 text-right tabular-nums"
                     placeholder="0.00"
-                    [attr.aria-label]="'Part ' + ($index + 1) + ' amount'"
-                    [value]="part.amount"
-                    (input)="updateSplitPart($index, { amount: $any($event.target).value })"
+                    [attr.aria-label]="'Split ' + ($index + 1) + ' amount'"
+                    [value]="item.amount"
+                    (input)="updateSplitItem($index, { amount: $any($event.target).value })"
                   />
-                  @if (splitParts().length > 2) {
-                    <button type="button" class="btn btn-ghost btn-xs text-error" (click)="removeSplitPart($index)">
-                      Remove
-                    </button>
-                  }
                 </div>
                 <div class="flex flex-wrap gap-2">
                   <select
                     class="select select-bordered select-sm flex-1 min-w-36"
-                    [attr.aria-label]="'Part ' + ($index + 1) + ' category'"
-                    (change)="updateSplitPart($index, { cat: $any($event.target).value, sub: '' })"
+                    [attr.aria-label]="'Split ' + ($index + 1) + ' category'"
+                    (change)="updateSplitItem($index, { cat: $any($event.target).value, sub: '' })"
                   >
-                    <option value="" [selected]="!part.cat">— Category —</option>
+                    <option value="" [selected]="!item.cat">— Category —</option>
                     @for (c of activeExpenseCats(); track c) {
-                      <option [value]="c" [selected]="part.cat === c">{{ c }}</option>
+                      <option [value]="c" [selected]="item.cat === c">{{ c }}</option>
                     }
                   </select>
                   <select
                     class="select select-bordered select-sm flex-1 min-w-36"
-                    [attr.aria-label]="'Part ' + ($index + 1) + ' subcategory'"
-                    [disabled]="!part.cat"
-                    (change)="updateSplitPart($index, { sub: $any($event.target).value })"
+                    [attr.aria-label]="'Split ' + ($index + 1) + ' subcategory'"
+                    [disabled]="!item.cat"
+                    (change)="updateSplitItem($index, { sub: $any($event.target).value })"
                   >
-                    <option value="" [selected]="!part.sub">— Subcategory —</option>
-                    @for (s of subsFor(part.cat); track s) {
-                      <option [value]="s" [selected]="part.sub === s">{{ s }}</option>
+                    <option value="" [selected]="!item.sub">— Subcategory —</option>
+                    @for (s of subsFor(item.cat); track s) {
+                      <option [value]="s" [selected]="item.sub === s">{{ s }}</option>
                     }
                   </select>
                 </div>
@@ -220,19 +306,14 @@ function todayIso(): string {
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
-            <div class="flex flex-wrap gap-2">
-              <button type="button" class="btn btn-ghost btn-sm" (click)="addSplitPart()">+ Add part</button>
-              <button type="button" class="btn btn-ghost btn-sm" (click)="fillRemainderInLast()">
-                Put the rest in the last part
-              </button>
-            </div>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="addSplitItem()">+ Add split</button>
             <div class="flex gap-2 ml-auto">
               <button type="button" class="btn btn-ghost" (click)="modals.closeSplit(false)">Cancel</button>
               <button
                 id="split-save"
                 type="button"
                 class="btn btn-primary"
-                [disabled]="!splitValid()"
+                [disabled]="!splitEval().valid"
                 (click)="saveSplit()"
               >
                 Save split
@@ -571,6 +652,7 @@ export class DialogsComponent {
   private readonly recoveryDlg = viewChild<ElementRef<HTMLDialogElement>>('recoveryDlg');
   private readonly budgetsDlg = viewChild<ElementRef<HTMLDialogElement>>('budgetsDlg');
   private readonly splitDlg = viewChild<ElementRef<HTMLDialogElement>>('splitDlg');
+  private readonly splitList = viewChild<ElementRef<HTMLDivElement>>('splitList');
   private readonly addTxDlg = viewChild<ElementRef<HTMLDialogElement>>('addTxDlg');
   private readonly mapperDlg = viewChild<ElementRef<HTMLDialogElement>>('mapperDlg');
 
@@ -594,7 +676,9 @@ export class DialogsComponent {
   );
 
   // Split draft
-  readonly splitParts = signal<SplitDraftPart[]>([]);
+  private nextSplitItemId = 1;
+  readonly splitBase = signal<SplitDraftBase>({ desc: '', cat: '', sub: '' });
+  readonly splitItems = signal<SplitItemForm[]>([]);
   readonly activeCatsMap = computed(() => {
     const req = this.modals.splitState();
     return req?.isPending ? this.state.pendingCategories() : this.state.categories();
@@ -602,17 +686,18 @@ export class DialogsComponent {
   readonly activeExpenseCats = computed(() =>
     Object.keys(this.activeCatsMap()).filter(c => c !== 'Savings'),
   );
-  readonly splitRemainingCents = computed(() => {
+  readonly parsedSplitItems = computed<SplitDraftItem[]>(() =>
+    this.splitItems().map(item => ({
+      desc: item.desc,
+      cents: parsePositiveCents(item.amount),
+      cat: item.cat,
+      sub: item.sub,
+    })),
+  );
+  readonly splitEval = computed(() => {
     const req = this.modals.splitState();
-    if (!req) return 0;
-    const allocated = this.splitParts().reduce((s, p) => s + (parseAmount(p.amount) || 0), 0);
-    return Math.abs(req.parent.cents) - allocated;
-  });
-  readonly splitValid = computed(() => {
-    if (this.splitRemainingCents() !== 0) return false;
-    return this.splitParts().every(
-      p => Boolean(p.desc.trim() && p.cat && p.sub && (parseAmount(p.amount) || 0) > 0),
-    );
+    if (!req) return { totalCents: 0, splitsCents: 0, baseCents: 0, valid: false };
+    return evaluateSplitDraft(req.parent.cents, this.splitBase(), this.parsedSplitItems());
   });
 
   // Add transaction state
@@ -676,9 +761,17 @@ export class DialogsComponent {
     effect(() => {
       const req = this.modals.splitState();
       if (req) {
-        if (req.siblings.length >= 2) {
-          this.splitParts.set(
-            req.siblings.map(s => ({
+        const sorted = [...req.siblings].sort((a, b) => (a.splitIndex ?? 0) - (b.splitIndex ?? 0));
+        if (sorted.length >= 2) {
+          const [baseRow, ...itemRows] = sorted;
+          this.splitBase.set({
+            desc: baseRow.desc,
+            cat: baseRow.cat,
+            sub: baseRow.sub,
+          });
+          this.splitItems.set(
+            itemRows.map(s => ({
+              id: this.nextSplitItemId++,
               desc: s.desc,
               amount: (Math.abs(s.cents) / 100).toFixed(2),
               cat: s.cat,
@@ -686,19 +779,16 @@ export class DialogsComponent {
             })),
           );
         } else {
-          const total = Math.abs(req.parent.cents);
-          const first = Math.round(total / 2);
-          const second = total - first;
-          this.splitParts.set([
+          this.splitBase.set({
+            desc: req.parent.desc,
+            cat: req.parent.cat || '',
+            sub: req.parent.sub || '',
+          });
+          this.splitItems.set([
             {
+              id: this.nextSplitItemId++,
               desc: req.parent.desc,
-              amount: (first / 100).toFixed(2),
-              cat: req.parent.cat || '',
-              sub: req.parent.sub || '',
-            },
-            {
-              desc: req.parent.desc,
-              amount: (second / 100).toFixed(2),
+              amount: '',
               cat: '',
               sub: '',
             },
@@ -795,44 +885,34 @@ export class DialogsComponent {
     return this.activeCatsMap()[cat] || [];
   }
 
-  updateSplitPart(index: number, patch: Partial<SplitDraftPart>): void {
-    this.splitParts.update(list => list.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  updateSplitBase(patch: Partial<SplitDraftBase>): void {
+    this.splitBase.update(cur => ({ ...cur, ...patch }));
   }
 
-  addSplitPart(): void {
-    const rem = Math.max(0, this.splitRemainingCents());
+  updateSplitItem(index: number, patch: Partial<SplitItemForm>): void {
+    this.splitItems.update(list => list.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+  }
+
+  addSplitItem(): void {
     const parentDesc = this.modals.splitState()?.parent.desc || '';
-    this.splitParts.update(list => [
+    this.splitItems.update(list => [
       ...list,
-      { desc: parentDesc, amount: (rem / 100).toFixed(2), cat: '', sub: '' },
+      { id: this.nextSplitItemId++, desc: parentDesc, amount: '', cat: '', sub: '' },
     ]);
+    queueMicrotask(() => {
+      const el = this.splitList()?.nativeElement;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
   }
 
-  fillRemainderInLast(): void {
-    const rem = this.splitRemainingCents();
-    const list = this.splitParts();
-    if (!list.length) return;
-    const lastIdx = list.length - 1;
-    const cur = parseAmount(list[lastIdx].amount) || 0;
-    const nextCents = Math.max(0, cur + rem);
-    this.updateSplitPart(lastIdx, { amount: (nextCents / 100).toFixed(2) });
-  }
-
-  removeSplitPart(index: number): void {
-    this.splitParts.update(list => list.filter((_, i) => i !== index));
+  removeSplitItem(index: number): void {
+    this.splitItems.update(list => (list.length > 1 ? list.filter((_, i) => i !== index) : list));
   }
 
   async saveSplit(): Promise<void> {
     const req = this.modals.splitState();
-    if (!req || !this.splitValid()) return;
-    const sign = req.parent.cents < 0 ? -1 : 1;
-    const parts: SplitPartInput[] = this.splitParts().map(p => ({
-      desc: p.desc.trim(),
-      cents: sign * Math.abs(parseAmount(p.amount) || 0),
-      kind: 'expense',
-      cat: p.cat,
-      sub: p.sub,
-    }));
+    if (!req || !this.splitEval().valid) return;
+    const parts = assembleSplitParts(req.parent.cents, this.splitBase(), this.parsedSplitItems());
     await req.onSave(parts, req.siblings);
     this.modals.closeSplit(true);
   }

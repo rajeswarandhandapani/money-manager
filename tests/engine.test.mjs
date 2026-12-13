@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { readExport, parseAmount, parseDate, dateOrder, parseCsv, looksFlipped, guessMapping, normalizeRows } from '../src/app/domain/parse.ts';
-import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, merchantOf, DEFAULT_CATEGORIES as CATS } from '../src/app/domain/classify.ts';
+import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, evaluateSplitDraft, assembleSplitParts, merchantOf, DEFAULT_CATEGORIES as CATS } from '../src/app/domain/classify.ts';
 import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings } from '../src/app/domain/report.ts';
 import { newRecoveryCode, hashCode } from '../src/app/domain/lock-crypto.ts';
 import {
@@ -366,6 +366,60 @@ test('split parts keep the original row and still group under the merchant', () 
   assert.equal(parts[1].splitParent.splitParent, undefined);
   const again = buildSplit(parts[0].splitParent, [{ desc: 'A', cents: 10000, cat: 'X', sub: 'Y' }]);
   assert.equal(again[0].splitParent.cents, 10000);
+});
+
+test('split draft keeps base at top and adjusts base amount as split items are added', () => {
+  const base = { desc: 'WAL-MART', cat: 'Food', sub: 'Groceries' };
+  const initial = evaluateSplitDraft(10000, base, [{ desc: 'WAL-MART', cents: null, cat: '', sub: '' }]);
+  assert.equal(initial.baseCents, 10000);
+  assert.equal(initial.splitsCents, 0);
+  assert.equal(initial.valid, false);
+
+  const oneItem = evaluateSplitDraft(10000, base, [
+    { desc: 'Toys', cents: 2500, cat: 'Children', sub: 'Toys' },
+  ]);
+  assert.equal(oneItem.baseCents, 7500);
+  assert.equal(oneItem.splitsCents, 2500);
+  assert.equal(oneItem.valid, true);
+
+  const twoItems = evaluateSplitDraft(10000, base, [
+    { desc: 'Toys', cents: 2500, cat: 'Children', sub: 'Toys' },
+    { desc: 'Supplies', cents: 1500, cat: 'Household', sub: 'Supplies' },
+  ]);
+  assert.equal(twoItems.baseCents, 6000);
+  assert.equal(twoItems.splitsCents, 4000);
+  assert.equal(twoItems.valid, true);
+
+  const zeroBase = evaluateSplitDraft(10000, base, [
+    { desc: 'All', cents: 10000, cat: 'Household', sub: 'Supplies' },
+  ]);
+  assert.equal(zeroBase.baseCents, 0);
+  assert.equal(zeroBase.valid, false);
+
+  const overTotal = evaluateSplitDraft(10000, base, [
+    { desc: 'Too much', cents: 11000, cat: 'Household', sub: 'Supplies' },
+  ]);
+  assert.equal(overTotal.baseCents, -1000);
+  assert.equal(overTotal.valid, false);
+
+  const assembled = assembleSplitParts(10000, base, [
+    { desc: 'Toys', cents: 2500, cat: 'Children', sub: 'Toys' },
+    { desc: 'Supplies', cents: 1500, cat: 'Household', sub: 'Supplies' },
+  ]);
+  assert.deepEqual(
+    assembled.map(p => [p.desc, p.cents, p.cat, p.sub]),
+    [
+      ['WAL-MART', 6000, 'Food', 'Groceries'],
+      ['Toys', 2500, 'Children', 'Toys'],
+      ['Supplies', 1500, 'Household', 'Supplies'],
+    ],
+  );
+
+  // Refund / negative parent keeps negative sign across base and split items
+  const refundParts = assembleSplitParts(-10000, base, [
+    { desc: 'Toys refund', cents: 2500, cat: 'Children', sub: 'Toys' },
+  ]);
+  assert.deepEqual(refundParts.map(p => p.cents), [-7500, -2500]);
 });
 
 test('savings add up by month and by subcategory', () => {

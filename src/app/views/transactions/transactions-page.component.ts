@@ -173,7 +173,12 @@ export class TransactionsPageComponent {
 
   async openSplit(row: TransactionRow): Promise<void> {
     const parent = row.splitParent || row;
-    const siblings = row.splitOf ? this.state.tx().filter(x => x.splitOf === row.splitOf) : [];
+    const siblings = row.splitOf
+      ? this.state
+          .tx()
+          .filter(x => x.splitOf === row.splitOf)
+          .sort((a, b) => (a.splitIndex ?? 0) - (b.splitIndex ?? 0))
+      : [];
     await this.modals.openSplit({
       parent,
       siblings,

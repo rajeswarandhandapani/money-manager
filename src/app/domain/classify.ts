@@ -168,6 +168,71 @@ export interface SplitPartInput {
   sub: string;
 }
 
+export interface SplitDraftBase {
+  desc: string;
+  cat: string;
+  sub: string;
+}
+
+export interface SplitDraftItem {
+  desc: string;
+  cents: number | null;
+  cat: string;
+  sub: string;
+}
+
+export interface SplitDraftEvaluation {
+  totalCents: number;
+  splitsCents: number;
+  baseCents: number;
+  valid: boolean;
+}
+
+export function evaluateSplitDraft(
+  parentCents: number,
+  base: SplitDraftBase,
+  items: readonly SplitDraftItem[],
+): SplitDraftEvaluation {
+  const totalCents = Math.abs(parentCents);
+  const splitsCents = items.reduce(
+    (sum, item) => sum + (item.cents !== null && item.cents > 0 ? item.cents : 0),
+    0,
+  );
+  const baseCents = totalCents - splitsCents;
+  const baseValid = Boolean(base.desc.trim() && base.cat && base.sub && baseCents > 0);
+  const itemsValid =
+    items.length > 0 &&
+    items.every(
+      item => Boolean(item.desc.trim() && item.cat && item.sub && item.cents !== null && item.cents > 0),
+    );
+  return { totalCents, splitsCents, baseCents, valid: baseValid && itemsValid };
+}
+
+export function assembleSplitParts(
+  parentCents: number,
+  base: SplitDraftBase,
+  items: readonly SplitDraftItem[],
+): SplitPartInput[] {
+  const sign = parentCents < 0 ? -1 : 1;
+  const { baseCents } = evaluateSplitDraft(parentCents, base, items);
+  return [
+    {
+      desc: base.desc.trim(),
+      cents: sign * baseCents,
+      kind: 'expense',
+      cat: base.cat,
+      sub: base.sub,
+    },
+    ...items.map(item => ({
+      desc: item.desc.trim(),
+      cents: sign * (item.cents || 0),
+      kind: 'expense' as const,
+      cat: item.cat,
+      sub: item.sub,
+    })),
+  ];
+}
+
 export function buildSplit(parent: TransactionRow, parts: SplitPartInput[]): TransactionRow[] {
   const { splitParent: _ignored, ...snapshot } = parent;
   const bankText = parent.origDesc || parent.desc;

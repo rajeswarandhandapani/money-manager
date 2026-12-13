@@ -777,7 +777,14 @@ export class MoneyStateService {
             (r.sub || '').toLowerCase().includes(q)) &&
           (!f.show || (f.show === 'review' ? r.needsReview : r.kind === f.show)),
       )
-      .sort((a, b) => b.date.localeCompare(a.date) || a.desc.localeCompare(b.desc));
+      .sort((a, b) => {
+        const byDate = b.date.localeCompare(a.date);
+        if (byDate) return byDate;
+        if (a.splitOf && a.splitOf === b.splitOf) return (a.splitIndex ?? 0) - (b.splitIndex ?? 0);
+        const aKey = a.splitParent?.desc || a.desc;
+        const bKey = b.splitParent?.desc || b.desc;
+        return aKey.localeCompare(bKey) || a.desc.localeCompare(b.desc);
+      });
   }
 
   private offerApplyToOthers(
