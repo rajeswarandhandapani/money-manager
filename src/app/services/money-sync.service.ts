@@ -213,8 +213,16 @@ export class MoneySyncService {
     }
   }
 
-  private async loadSnapshot(): Promise<MoneySnapshot> {
-    await this.ledgerQueue;
+  private runSerialized<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.ledgerQueue.then(work, work);
+    this.ledgerQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async readSnapshot(): Promise<MoneySnapshot> {
     const [tx, rules, categories, budgets, profiles, batches, deleted, taxonomy, rawLedger] =
       await Promise.all([
         this.store.allTx(),
@@ -254,30 +262,36 @@ export class MoneySyncService {
   }
 
   private async exportChunks(chunkIds?: string[]): Promise<ExportedChunk[]> {
-    const snapshot = await this.loadSnapshot();
+    const snapshot = await this.runSerialized(() => this.readSnapshot());
     return buildMoneyChunks(snapshot, chunkIds);
   }
 
   private async mergeChunks(remoteChunks: PulledChunk[]): Promise<string[]> {
-    const snapshot = await this.loadSnapshot();
-    const res = mergeMoneyChunks(snapshot, remoteChunks);
-    if (res.changed || remoteChunks.length > 0) {
-      await this.store.applySyncMerge({
-        tx: res.tx,
-        rules: res.rules,
-        categories: res.categories,
-        budgets: res.budgets,
-        profiles: res.profiles,
-        batches: res.batches,
-        deleted: res.deleted,
-        taxonomy: res.taxonomy,
-        ledger: res.ledger,
-      });
-      this.lastRulesJson = Object.fromEntries(
-        Object.entries(res.rules).map(([k, v]) => [k, JSON.stringify(v)]),
-      );
-      this.lastBatchesJson = Object.fromEntries(res.batches.map(b => [b.id, JSON.stringify(b)]));
-    }
+    if (remoteChunks.length === 0) return [];
+    const res = await this.runSerialized(async () => {
+      const snapshot = await this.readSnapshot();
+      const merged = mergeMoneyChunks(snapshot, remoteChunks);
+      if (merged.changed) {
+        await this.store.applySyncMerge({
+          tx: merged.tx,
+          rules: merged.rules,
+          categories: merged.categories,
+          budgets: merged.budgets,
+          profiles: merged.profiles,
+          batches: merged.batches,
+          deleted: merged.deleted,
+          taxonomy: merged.taxonomy,
+          ledger: merged.ledger,
+        });
+        this.lastRulesJson = Object.fromEntries(
+          Object.entries(merged.rules).map(([k, v]) => [k, JSON.stringify(v)]),
+        );
+        this.lastBatchesJson = Object.fromEntries(
+          merged.batches.map(b => [b.id, JSON.stringify(b)]),
+        );
+      }
+      return merged;
+    });
     if (res.changed) {
       if (res.uiPrefs?.theme) {
         this.themeSvc.setTheme(res.uiPrefs.theme, { silent: true });
