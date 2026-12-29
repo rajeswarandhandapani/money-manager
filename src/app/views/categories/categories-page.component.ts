@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
+import { RowMenuComponent } from '../../components/row-menu.component';
 import { categoryUsage } from '../../domain/categories';
 import { ConfirmDialogService } from '../../kit/confirm-dialog.service';
 import { MoneyModalsService } from '../../services/money-modals.service';
@@ -37,10 +38,11 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
   selector: 'mm-categories-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RowMenuComponent],
   template: `
-    <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
+    <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">Categories</h1>
+        <h1 class="text-xl font-bold tracking-tight">Categories</h1>
         <p class="text-sm opacity-75">
           {{ expenseCats().length }} expense categories · {{ totalSubCount() }} subcategories
         </p>
@@ -48,7 +50,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
       <div class="flex flex-wrap items-center gap-2">
         <input
           type="search"
-          class="input input-bordered input-sm w-52 max-w-full"
+          class="input input-bordered input-sm w-52 max-w-full flex-1"
           placeholder="Search categories…"
           aria-label="Search categories"
           [value]="query()"
@@ -67,7 +69,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
 
     <!-- Expense Categories -->
     @if (!filteredExpenseCats().length) {
-      <div class="card bg-base-100 border border-base-300 mb-4">
+      <div class="card bg-base-100 border border-base-300">
         <div class="card-body p-6 text-center text-sm opacity-75">
           @if (query().trim()) {
             No categories match "{{ query().trim() }}".
@@ -77,7 +79,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
         </div>
       </div>
     } @else {
-      <div id="category-list" class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+      <div id="category-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
         @for (entry of filteredExpenseCats(); track entry.cat) {
           <section
             class="card bg-base-100 border border-base-300 min-w-0"
@@ -90,17 +92,17 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                   @if (catCount(entry.cat) > 0) {
                     <button
                       type="button"
-                      class="badge badge-ghost badge-sm hover:badge-primary cursor-pointer whitespace-nowrap"
+                      class="btn btn-ghost btn-sm font-normal whitespace-nowrap"
                       [attr.aria-label]="'View ' + catCount(entry.cat) + ' transactions in ' + entry.cat"
                       (click)="viewCategoryTx(entry.cat)"
                     >
                       {{ catCount(entry.cat) }} tx
                     </button>
                   } @else {
-                    <span class="badge badge-outline badge-sm opacity-60 whitespace-nowrap">Unused</span>
+                    <span class="badge badge-outline badge-sm opacity-80 whitespace-nowrap">Unused</span>
                   }
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
+                <mm-row-menu [label]="'Actions for ' + entry.cat">
                   <button
                     type="button"
                     class="btn btn-ghost btn-xs"
@@ -117,27 +119,27 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                   >
                     Delete
                   </button>
-                </div>
+                </mm-row-menu>
               </div>
 
               @if (!entry.subs.length) {
-                <p class="text-xs opacity-60 py-1">No subcategories yet — add one below.</p>
+                <p class="text-xs opacity-80 py-1">No subcategories yet — add one below.</p>
               } @else {
                 <ul class="flex flex-col">
                   @for (sub of entry.subs; track sub) {
-                    <li class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-base-200/70 last:border-b-0">
+                    <li class="flex items-center justify-between gap-2 border-b border-base-200 last:border-b-0">
                       <div class="flex items-center gap-2 min-w-0 flex-1">
                         <span class="text-sm truncate">{{ sub }}</span>
                         @if (subCount(entry.cat, sub) > 0) {
-                          <span class="text-xs opacity-60 whitespace-nowrap">
+                          <span class="text-xs opacity-80 whitespace-nowrap">
                             {{ subCount(entry.cat, sub) }} tx
                           </span>
                         }
                       </div>
-                      <div class="flex items-center gap-0.5 shrink-0">
+                      <mm-row-menu [label]="'Actions for ' + sub + ' in ' + entry.cat">
                         <button
                           type="button"
-                          class="btn btn-ghost btn-xs px-1.5"
+                          class="btn btn-ghost btn-sm"
                           [attr.aria-label]="'Rename ' + sub + ' in ' + entry.cat"
                           (click)="renameSub(entry.cat, sub)"
                         >
@@ -145,7 +147,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                         </button>
                         <button
                           type="button"
-                          class="btn btn-ghost btn-xs px-1.5"
+                          class="btn btn-ghost btn-sm"
                           [disabled]="expenseCats().length < 2"
                           [attr.aria-label]="'Move ' + sub + ' from ' + entry.cat"
                           (click)="openMoveSub(entry.cat, sub)"
@@ -154,13 +156,13 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                         </button>
                         <button
                           type="button"
-                          class="btn btn-ghost btn-xs px-1.5 text-error"
+                          class="btn btn-ghost btn-sm text-error"
                           [attr.aria-label]="'Delete ' + sub + ' from ' + entry.cat"
                           (click)="requestDeleteSub(entry.cat, sub)"
                         >
                           Delete
                         </button>
-                      </div>
+                      </mm-row-menu>
                     </li>
                   }
                 </ul>
@@ -203,7 +205,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
               @if (catCount('Savings') > 0) {
                 <button
                   type="button"
-                  class="badge badge-ghost badge-sm hover:badge-primary cursor-pointer"
+                  class="btn btn-ghost btn-sm font-normal whitespace-nowrap"
                   (click)="viewSavingsTx()"
                 >
                   {{ catCount('Savings') }} tx
@@ -217,19 +219,19 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
 
           <ul class="flex flex-col">
             @for (sub of filteredSavingsSubs(); track sub) {
-              <li class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-base-200/70 last:border-b-0">
+              <li class="flex items-center justify-between gap-2 border-b border-base-200 last:border-b-0">
                 <div class="flex items-center gap-2 min-w-0 flex-1">
                   <span class="text-sm truncate">{{ sub }}</span>
                   @if (subCount('Savings', sub) > 0) {
-                    <span class="text-xs opacity-60 whitespace-nowrap">
+                    <span class="text-xs opacity-80 whitespace-nowrap">
                       {{ subCount('Savings', sub) }} tx
                     </span>
                   }
                 </div>
-                <div class="flex items-center gap-0.5 shrink-0">
+                <mm-row-menu [label]="'Actions for ' + sub + ' in ' + 'Savings'">
                   <button
                     type="button"
-                    class="btn btn-ghost btn-xs px-1.5"
+                    class="btn btn-ghost btn-sm"
                     [attr.aria-label]="'Rename ' + sub + ' in Savings'"
                     (click)="renameSub('Savings', sub)"
                   >
@@ -237,14 +239,14 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                   </button>
                   <button
                     type="button"
-                    class="btn btn-ghost btn-xs px-1.5 text-error"
+                    class="btn btn-ghost btn-sm text-error"
                     [disabled]="savingsSubs().length <= 1"
                     [attr.aria-label]="'Delete ' + sub + ' from Savings'"
                     (click)="requestDeleteSub('Savings', sub)"
                   >
                     Delete
                   </button>
-                </div>
+                </mm-row-menu>
               </li>
             }
           </ul>

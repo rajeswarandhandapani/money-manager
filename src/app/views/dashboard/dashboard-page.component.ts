@@ -57,7 +57,7 @@ function todayIso(): string {
     @if (!state.tx().length) {
       <div class="card bg-base-100 border border-base-300 max-w-xl mx-auto my-8">
         <div class="card-body items-center text-center gap-3">
-          <h1 class="text-2xl font-bold">Welcome to Money Manager</h1>
+          <h1 class="text-xl font-bold">Welcome to Money Manager</h1>
           <p class="opacity-75">
             Drop a bank CSV or Excel export to see where your money goes. Everything stays locally in your browser.
           </p>
@@ -68,9 +68,9 @@ function todayIso(): string {
       </div>
     } @else {
       <!-- Toolbar -->
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
-          <h1 class="text-2xl font-bold tracking-tight">{{ periodTitle() }}</h1>
+          <h1 class="text-xl font-bold tracking-tight">{{ periodTitle() }}</h1>
           <div class="seg" role="group" aria-label="Period scope">
             <button
               type="button"
@@ -91,11 +91,11 @@ function todayIso(): string {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-2 w-full sm:w-auto">
           @if (state.scope() === 'month') {
             <select
               id="month"
-              class="select select-bordered select-sm min-h-10"
+              class="select select-bordered select-sm w-auto flex-1 sm:flex-none"
               aria-label="Month"
               (change)="pickMonth($any($event.target).value)"
             >
@@ -106,7 +106,7 @@ function todayIso(): string {
           } @else {
             <select
               id="year"
-              class="select select-bordered select-sm min-h-10"
+              class="select select-bordered select-sm w-auto flex-1 sm:flex-none"
               aria-label="Year"
               (change)="pickYear($any($event.target).value)"
             >
@@ -115,7 +115,7 @@ function todayIso(): string {
               }
             </select>
           }
-          <button id="edit-budgets" type="button" class="btn btn-outline btn-sm" (click)="modals.openBudgets()">
+          <button id="edit-budgets" type="button" class="btn btn-outline btn-sm whitespace-nowrap" (click)="modals.openBudgets()">
             {{ budgetInfo().budgeted > 0 ? 'Edit budgets' : 'Set budgets' }}
           </button>
         </div>
@@ -123,11 +123,11 @@ function todayIso(): string {
 
       <!-- Review / Missing Card Notices -->
       @if (summary().review > 0 || missingCardNames().length) {
-        <div class="flex flex-wrap gap-2 mb-4">
+        <div class="flex flex-wrap gap-2">
           @if (summary().review > 0) {
             <button
               type="button"
-              class="btn btn-warning btn-sm"
+              class="btn btn-outline btn-warning btn-sm"
               (click)="goToTx({ month: prefix(), show: 'review' })"
             >
               {{ summary().review }} {{ summary().review === 1 ? 'transaction needs' : 'transactions need' }} review →
@@ -143,58 +143,46 @@ function todayIso(): string {
         </div>
       }
 
-      <!-- KPI Cards -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-        <div id="kpi-income" class="card bg-base-100 border border-base-300">
-          <div class="card-body p-4 gap-1">
-            <span class="text-xs uppercase tracking-wide opacity-65">Income</span>
-            <b class="text-2xl font-bold tabular-nums text-info">{{ fmt(summary().earned) }}</b>
-            <span class="text-xs opacity-70">{{ summary().transfers }} transfer{{ summary().transfers === 1 ? '' : 's' }} excluded</span>
-          </div>
+      <!-- Totals -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-[1.5fr_1fr_1fr_1fr] gap-3">
+        <div id="kpi-saved" class="lead-panel sm:col-span-3 xl:col-span-1">
+          <span class="font-semibold">Left over</span>
+          <b class="lead-figure">{{ fmt(summary().leftOver) }}</b>
+          <span class="text-sm">
+            @if (state.scope() === 'month') {
+              YTD balance: {{ fmt(ytdLeftOver()) }}
+            } @else if (summary().setAside > 0) {
+              Income minus spending &amp; savings
+            } @else {
+              Income minus spending
+            }
+          </span>
         </div>
 
-        <div id="kpi-spent" class="card bg-base-100 border border-base-300">
-          <div class="card-body p-4 gap-1">
-            <span class="text-xs uppercase tracking-wide opacity-65">Spent</span>
-            <b class="text-2xl font-bold tabular-nums">{{ fmt(summary().spent) }}</b>
-            <span class="text-xs opacity-70">{{ summary().count }} expense{{ summary().count === 1 ? '' : 's' }}</span>
-          </div>
+        <div id="kpi-income" class="card bg-base-100 border border-base-300 stat">
+          <span>Income</span>
+          <b>{{ fmt(summary().earned) }}</b>
+          <span class="opacity-80">{{ summary().transfers }} transfer{{ summary().transfers === 1 ? '' : 's' }} excluded</span>
         </div>
 
-        <div id="kpi-savings" class="card bg-base-100 border border-base-300">
-          <div class="card-body p-4 gap-1">
-            <span class="text-xs uppercase tracking-wide opacity-65">Savings</span>
-            <b class="text-2xl font-bold tabular-nums text-success">{{ fmt(summary().setAside) }}</b>
-            <span class="text-xs opacity-70">
-              @if (savingsCount() === 0) {
-                None set aside
-              } @else if (summary().earned > 0) {
-                {{ Math.round((summary().setAside / summary().earned) * 100) }}% of income · {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
-              } @else {
-                {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
-              }
-            </span>
-          </div>
+        <div id="kpi-spent" class="card bg-base-100 border border-base-300 stat">
+          <span>Spent</span>
+          <b>{{ fmt(summary().spent) }}</b>
+          <span class="opacity-80">{{ summary().count }} expense{{ summary().count === 1 ? '' : 's' }}</span>
         </div>
 
-        <div id="kpi-saved" class="card bg-base-100 border border-base-300">
-          <div class="card-body p-4 gap-1">
-            <span class="text-xs uppercase tracking-wide opacity-65">Left over</span>
-            <b
-              class="text-2xl font-bold tabular-nums"
-              [class.text-success]="summary().leftOver >= 0"
-              [class.text-warning]="summary().leftOver < 0"
-            >{{ fmt(summary().leftOver) }}</b>
-            <span class="text-xs opacity-70">
-              @if (state.scope() === 'month') {
-                YTD balance: {{ fmt(ytdLeftOver()) }}
-              } @else if (summary().setAside > 0) {
-                Income minus spending &amp; savings
-              } @else {
-                Income minus spending
-              }
-            </span>
-          </div>
+        <div id="kpi-savings" class="card bg-base-100 border border-base-300 stat">
+          <span>Savings</span>
+          <b>{{ fmt(summary().setAside) }}</b>
+          <span class="opacity-80">
+            @if (savingsCount() === 0) {
+              None set aside
+            } @else if (summary().earned > 0) {
+              {{ Math.round((summary().setAside / summary().earned) * 100) }}% of income · {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
+            } @else {
+              {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
+            }
+          </span>
         </div>
       </div>
 
@@ -295,7 +283,7 @@ function todayIso(): string {
                   </button>
                 }
               </div>
-              <div class="savings-total text-base font-semibold tabular-nums text-success">
+              <div class="savings-total text-base font-semibold tabular-nums">
                 {{ fmt(summary().setAside) }} set aside in {{ periodTitle() }}
               </div>
               <mm-savings-bars-chart
@@ -475,9 +463,9 @@ function todayIso(): string {
                     <tr>
                       <th>Income</th>
                       @for (c of matrix().income; track $index) {
-                        <td class="text-right tabular-nums text-info">{{ c ? fmt(c) : '—' }}</td>
+                        <td class="text-right tabular-nums">{{ c ? fmt(c) : '—' }}</td>
                       }
-                      <td class="text-right font-semibold tabular-nums text-info">{{ fmt(matrix().earned) }}</td>
+                      <td class="text-right font-semibold tabular-nums">{{ fmt(matrix().earned) }}</td>
                     </tr>
                   </tfoot>
                 </table>

@@ -227,17 +227,19 @@ export class GroupedBarsChartComponent {
               [attr.width]="col.bw"
               [attr.height]="seg.h"
               [style.fill]="seg.fill"
+              class="seg-rect"
               rx="2"
             />
-            @if (seg.h >= 16) {
+            @if (seg.h >= 24) {
               <text
                 [attr.x]="col.cx"
-                [attr.y]="seg.y + seg.h / 2 + 4"
+                [attr.y]="seg.y + seg.h / 2"
+                dominant-baseline="central"
                 text-anchor="middle"
                 class="seg-label"
                 [class.tiny]="col.bw < 28"
                 [class.neutral]="seg.key === 'left'"
-              >{{ Math.round(seg.pct) }}%</text>
+              >{{ Math.round(seg.pct) }}</text>
             }
           }
           <text
@@ -372,7 +374,7 @@ export class ShareBarsChartComponent {
         }
         @for (col of cols(); track col.ym) {
           @for (seg of col.segments; track seg.name) {
-            <rect [attr.x]="col.x" [attr.y]="seg.y" [attr.width]="col.bw" [attr.height]="seg.h" [style.fill]="seg.color" />
+            <rect [attr.x]="col.x" [attr.y]="seg.y" [attr.width]="col.bw" [attr.height]="seg.h" [style.fill]="seg.color" class="seg-rect" />
           }
           <text
             [attr.x]="col.cx"

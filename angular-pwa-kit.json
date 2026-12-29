@@ -1,5 +1,5 @@
 {
-  "kitVersion": "1.0.0",
+  "kitVersion": "1.1.0",
   "app": "money-manager",
   "name": "Money Manager",
   "port": 4182,
@@ -24,5 +24,5 @@
     "timer-bar.component.ts",
     "app-shell.component.ts"
   ],
-  "syncedAt": "2026-12-15"
+  "syncedAt": "2026-12-29"
 }

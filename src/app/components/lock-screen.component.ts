@@ -11,7 +11,7 @@ import { LockService } from '../services/lock.service';
     <div id="lock" class="bg-base-200 text-base-content">
       <div class="card bg-base-100 border border-base-300 shadow-sm w-full max-w-sm">
         <div class="card-body items-center text-center gap-3">
-          <h1 class="text-2xl font-bold">Money Manager</h1>
+          <h1 class="text-xl font-bold">Money Manager</h1>
           <p class="text-sm opacity-75">
             @if (sync.displayName(); as name) {
               Locked for {{ name }} on this device

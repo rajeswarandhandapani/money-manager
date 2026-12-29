@@ -18,9 +18,9 @@ import { MoneyStoreService } from '../../services/money-store.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CloudSyncCardComponent, RouterLink],
   template: `
-    <h1 class="text-2xl font-bold tracking-tight mb-4">Data & Settings</h1>
+    <h1 class="text-xl font-bold tracking-tight">Settings</h1>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-start">
       <!-- Account & E2EE Sync -->
       <kit-cloud-sync-card />
 
@@ -195,11 +195,11 @@ import { MoneyStoreService } from '../../services/money-store.service';
             <p class="text-xs opacity-70">Unused categories can be removed:</p>
             <div class="flex flex-wrap gap-2">
               @for (cat of unusedCategories(); track cat) {
-                <div class="badge badge-outline gap-1 py-3 px-2.5">
+                <div class="flex items-center gap-1 pl-3 border border-base-300 rounded-lg text-sm">
                   <span>{{ cat }}</span>
                   <button
                     type="button"
-                    class="btn btn-ghost btn-xs px-1 text-error"
+                    class="btn btn-ghost btn-xs px-2 text-error"
                     [attr.aria-label]="'Remove ' + cat"
                     (click)="state.removeCategory(cat)"
                   >

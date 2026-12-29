@@ -13,8 +13,8 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TxRowComponent],
   template: `
-    <h1 class="text-2xl font-bold tracking-tight mb-1">Import statements</h1>
-    <p class="text-sm opacity-75 mb-4">
+    <h1 class="text-xl font-bold tracking-tight">Import statements</h1>
+    <p class="text-sm opacity-80 -mt-2">
       Drop CSV exports from your bank or credit cards, or an .xlsx workbook. Everything stays offline on this device.
     </p>
 
@@ -22,7 +22,7 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
       id="drop"
       role="button"
       tabindex="0"
-      class="drop border-2 border-dashed border-base-300 bg-base-100 rounded-xl p-8 text-center cursor-pointer hover:border-primary transition-colors mb-4"
+      class="drop border-2 border-dashed border-base-300 bg-base-100 rounded-xl p-8 text-center cursor-pointer hover:border-primary transition-colors"
       (click)="fileInput.click()"
       (keydown.enter)="fileInput.click()"
       (keydown.space)="$event.preventDefault(); fileInput.click()"
@@ -44,7 +44,7 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
 
     @if (state.pending(); as P) {
       <!-- Uploaded Files -->
-      <div class="files grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+      <div class="files grid grid-cols-1 md:grid-cols-2 gap-3">
         @for (f of P.files; track f.fileName + $index) {
           <div class="card bg-base-100 border border-base-300">
             <div class="card-body p-3 gap-2">
@@ -110,7 +110,7 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
       </div>
 
       <!-- Review Tabs -->
-      <div class="flex flex-wrap gap-2 mb-3" role="tablist" aria-label="Import filter">
+      <div class="flex flex-wrap gap-2" role="tablist" aria-label="Import filter">
         <button
           type="button"
           role="tab"
@@ -147,7 +147,7 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
       </div>
 
       <!-- Pending Transaction Rows -->
-      <div id="review-list" class="flex flex-col gap-2 mb-4">
+      <div id="review-list" class="flex flex-col gap-2">
         @for (r of visiblePending(); track r.id) {
           <mm-tx-row
             [row]="r"
