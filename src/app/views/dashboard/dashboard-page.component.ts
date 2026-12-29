@@ -41,7 +41,6 @@ function todayIso(): string {
 
 @Component({
   selector: 'mm-dashboard-page',
-  host: { class: 'page-wide' },
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
@@ -58,7 +57,7 @@ function todayIso(): string {
     @if (!state.tx().length) {
       <div class="card bg-base-100 border border-base-300 max-w-xl mx-auto my-8">
         <div class="card-body items-center text-center gap-3">
-          <h1 class="text-2xl font-bold">Welcome to Money Manager</h1>
+          <h1 class="text-xl font-bold">Welcome to Money Manager</h1>
           <p class="opacity-75">
             Drop a bank CSV or Excel export to see where your money goes. Everything stays locally in your browser.
           </p>
@@ -71,7 +70,7 @@ function todayIso(): string {
       <!-- Toolbar -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
-          <h1 class="text-2xl font-bold tracking-tight">{{ periodTitle() }}</h1>
+          <h1 class="text-xl font-bold tracking-tight">{{ periodTitle() }}</h1>
           <div class="seg" role="group" aria-label="Period scope">
             <button
               type="button"

@@ -21,8 +21,7 @@
       "updateMode": "prefetch",
       "resources": {
         "files": [
-          "/icons/*.png",
-          "/media/*.woff2"
+          "/icons/*.png"
         ]
       }
     }

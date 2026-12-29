@@ -6,11 +6,6 @@
   "target": "src/app/kit",
   "modules": [
     "theme.css",
-    "fonts.css",
-    "fonts/anek-latin.woff2",
-    "fonts/anek-latin-ext.woff2",
-    "fonts/anek-tamil.woff2",
-    "fonts/OFL.txt",
     "dates.ts",
     "ics.ts",
     "idb.ts",

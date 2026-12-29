@@ -15,7 +15,7 @@ const PAGE_SIZE = 60;
   imports: [TxRowComponent],
   template: `
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-2xl font-bold tracking-tight">Transactions</h1>
+      <h1 class="text-xl font-bold tracking-tight">Transactions</h1>
       <button id="add-tx" type="button" class="btn btn-primary btn-sm" (click)="modals.openAddTx()">
         + Add transaction
       </button>

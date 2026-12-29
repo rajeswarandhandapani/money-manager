@@ -1,10 +1,10 @@
 /* Money Manager layers on top of angular-pwa-kit Tailwind CSS v4 + DaisyUI v5 theme. */
-@import "./app/kit/fonts.css";
 @import "./app/kit/theme.css";
 
 :root {
   --app-accent: #0b7657;
-  --app-accent-dark: #7bdcb8;
+  --app-accent-dark: #0d8463;
+  --page-max: 1360px;
 
   /* Chart colours: at least 3:1 on the card, and neighbours stay apart for colour-blind readers. */
   --mm-income: #1f6fd0;
@@ -48,16 +48,11 @@
   }
 }
 
-/* Fields match the kit's 44px buttons. 16px text stops iPhones zooming in on focus. */
+/* Fields match the kit's buttons. */
 .input,
 .select {
-  min-height: 2.75rem;
-  font-size: 1rem;
-}
-
-/* Five tabs: give longer names more room, so "Transactions" fits on a 360px phone. */
-@media (max-width: 639.98px) {
-  .app-tab { flex: 1 1 auto; }
+  min-height: var(--tap);
+  font-size: var(--field-text);
 }
 
 body.locked {
@@ -190,7 +185,7 @@ body.dragging .drop {
   width: 100%;
   background: none;
   border: 0;
-  min-height: 44px;
+  min-height: var(--tap);
   align-content: center;
   padding: 7px 6px;
   cursor: pointer;
@@ -365,7 +360,7 @@ body.dragging .drop {
   background: transparent;
   border: 0;
   padding: 6px 14px;
-  min-height: 44px;
+  min-height: var(--tap);
   cursor: pointer;
   font-size: var(--text-sm);
 }
@@ -383,8 +378,8 @@ body.dragging .drop {
 }
 
 .matrix .link {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--tap);
+  min-height: var(--tap);
 }
 
 .matrix th:first-child,

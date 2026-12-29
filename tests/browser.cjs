@@ -40,6 +40,15 @@ const EXTRA = file('card1234_dec.csv', `Transaction Date,Post Date,Description,C
 
 const rowFor = (page, text) => page.locator('.tx', { hasText: text }).first();
 
+/** Opens a main tab the way a person does: scroll back up to the top bar, and on phones open its menu. */
+async function openTab(page, label) {
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.locator('.nav-collapsed').waitFor({ state: 'detached' });
+  const menu = page.locator('[data-testid="nav-menu-btn"]');
+  if (await menu.isVisible()) await menu.click();
+  await page.locator('header nav button', { hasText: label }).click();
+}
+
 async function setupMockCloudSync(ctx) {
   const mockChunks = new Map();
   const putLog = [];
@@ -160,7 +169,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('request', r => { if (!/^(http:\/\/localhost|https:\/\/sync\.rajeswarandhandapani\.com|blob:|data:)/.test(r.url())) external.push(r.url()); });
   const NAV_LABELS = { dashboard: 'Overview', tx: 'Transactions', import: 'Import', categories: 'Categories', data: 'Settings' };
-  const nav = v => page.locator('nav button', { hasText: NAV_LABELS[v] }).click();
+  const nav = v => openTab(page, NAV_LABELS[v]);
   const kpi = id => page.locator(`#kpi-${id} b`).textContent();
   // Row actions sit behind one menu button.
   const rowAction = async (row, name) => {
@@ -740,11 +749,6 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.reload();
   await unlockVault(page);
   await page.waitForSelector('#kpi-spent', { timeout: 15000 });
-  const fonts = await page.evaluate(async () => [
-    ...(await document.fonts.load('17px "Anek Latin"', 'Overview')),
-    ...(await document.fonts.load('17px "Anek Tamil"', 'தமிழ்')),
-  ].map(f => `${f.family.replaceAll('"', '')} ${f.status}`));
-  assert.deepEqual(fonts, ['Anek Latin loaded', 'Anek Tamil loaded'], 'fonts load offline');
   await context.setOffline(false);
   step('works with no internet');
 
@@ -779,13 +783,13 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.setViewportSize({ width: 1900, height: 900 });
   await page.waitForSelector('mm-dashboard-page');
   const mainWidth = () => page.evaluate(() => document.querySelector('main').getBoundingClientRect().width);
-  assert.equal(await mainWidth(), 1400);
+  assert.equal(await mainWidth(), 1360);
   await nav('tx');
   await page.waitForSelector('#tx-list');
-  assert.equal(await mainWidth(), 1120);
+  assert.equal(await mainWidth(), 1360);
   await nav('dashboard');
   await page.setViewportSize({ width: 360, height: 740 });
-  step('the Overview is wide, and other pages are narrower');
+  step('every page has the same width as the top bar');
   step('no sideways scrolling at phone width');
 
   await nav('categories');
@@ -793,21 +797,22 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await lowRow.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().bottom - (innerHeight - 70)));
   await lowRow.click();
   const menuBox = await page.locator('.row-menu').boundingBox();
-  const tabsBox = await page.locator('nav.app-nav').boundingBox();
-  assert.ok(menuBox.y + menuBox.height <= tabsBox.y, 'a menu opened low on a phone stays above the tabs');
+  assert.ok(menuBox.y + menuBox.height <= 740, 'a menu opened low on a phone stays on the screen');
   await page.keyboard.press('Escape');
-  step('row menus stay clear of the bottom tabs');
+  step('row menus stay on the screen');
 
-  for (const [width, height, where] of [[390, 844, 'bottom'], [820, 1180, 'left'], [1440, 900, 'left']]) {
+  for (const [width, height] of [[390, 844], [820, 1180], [1440, 900]]) {
     await page.setViewportSize({ width, height });
-    const box = await page.locator('nav.app-nav').boundingBox();
-    const main = await page.locator('main').boundingBox();
-    if (where === 'bottom') assert.ok(Math.abs(box.y + box.height - height) <= 1 && box.width === width, `tabs sit at the bottom at ${width}px`);
-    else assert.ok(box.x + box.width <= main.x, `navigation sits left of the page at ${width}px`);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(300);
+    const bar = await page.locator('.app-header').boundingBox();
+    assert.ok(bar.x === 0 && bar.y === 0 && bar.width === width && bar.height < 72, `the bar runs across the top at ${width}px`);
+    assert.equal(await page.locator('[data-testid="nav-menu-btn"]').isVisible(), width < 640, `menu button at ${width}px`);
+    assert.equal(await page.locator('nav.app-nav').isVisible(), width >= 640, `links at ${width}px`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, `overview overflows at ${width}px`);
   }
   await page.setViewportSize({ width: 360, height: 740 });
-  step('navigation is bottom tabs, then a rail, then a sidebar');
+  step('navigation is a menu button on phones and links across the top elsewhere');
 
   // Theme switcher check
   await nav('data');
@@ -832,7 +837,14 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
       c.onerror = () => reject(c.error);
     };
   }));
+  // Phones keep Sign out in Settings, so use the wider top bar here.
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('[data-testid="nav-logout-btn"]').isVisible(), false, 'no Sign out in the phone bar');
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.evaluate(() => scrollTo(0, 0));
   await page.locator('[data-testid="nav-logout-btn"]').click();
+  await page.setViewportSize(before);
   await page.locator('[data-testid="auth-gate"]').waitFor();
   assert.equal(await countMainTx(), 0, 'local transactions wiped on logout');
   assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), null, 'theme reset on logout');
@@ -887,7 +899,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
       req.onerror = () => reject(req.error);
     });
   }, key);
-  const lpNav = v => lp.locator('nav button', { hasText: NAV_LABELS[v] }).click();
+  const lpNav = v => openTab(lp, NAV_LABELS[v]);
   const seedRow = { id: 'Manual|lock', account: 'Cash', accountType: 'cash', date: '2026-10-05', desc: 'PRIVATE ROW', cents: 1234, kind: 'expense', cat: 'Food', sub: 'Groceries', needsReview: false, edited: true };
   const awayFor = minutes => lp.evaluate(m => {
     Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
@@ -1116,7 +1128,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   assert.equal(upgraded.rules['TARGET SUPPLIES'].manual.cat, 'Household');
 
   // Verify encrypted backup created cleanly restores in migrated app too.
-  await v1Page.locator('nav button', { hasText: 'Settings' }).click();
+  await openTab(v1Page, 'Settings');
   await v1Page.locator('input[type=file]').setInputFiles(backupPath);
   await v1Page.locator('dialog input').fill('correct horse');
   await v1Page.getByRole('button', { name: 'Continue' }).click();

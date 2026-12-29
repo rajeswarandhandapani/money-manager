@@ -13,7 +13,7 @@ import { type PendingCsvFile, MoneyStateService } from '../../services/money-sta
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TxRowComponent],
   template: `
-    <h1 class="text-2xl font-bold tracking-tight">Import statements</h1>
+    <h1 class="text-xl font-bold tracking-tight">Import statements</h1>
     <p class="text-sm opacity-80 -mt-2">
       Drop CSV exports from your bank or credit cards, or an .xlsx workbook. Everything stays offline on this device.
     </p>

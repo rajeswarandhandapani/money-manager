@@ -42,7 +42,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
   template: `
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">Categories</h1>
+        <h1 class="text-xl font-bold tracking-tight">Categories</h1>
         <p class="text-sm opacity-75">
           {{ expenseCats().length }} expense categories · {{ totalSubCount() }} subcategories
         </p>
@@ -99,7 +99,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                       {{ catCount(entry.cat) }} tx
                     </button>
                   } @else {
-                    <span class="badge badge-outline badge-sm opacity-60 whitespace-nowrap">Unused</span>
+                    <span class="badge badge-outline badge-sm opacity-80 whitespace-nowrap">Unused</span>
                   }
                 </div>
                 <mm-row-menu [label]="'Actions for ' + entry.cat">

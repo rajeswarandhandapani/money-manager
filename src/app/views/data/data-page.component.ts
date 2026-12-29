@@ -18,7 +18,7 @@ import { MoneyStoreService } from '../../services/money-store.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CloudSyncCardComponent, RouterLink],
   template: `
-    <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
+    <h1 class="text-xl font-bold tracking-tight">Settings</h1>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-start">
       <!-- Account & E2EE Sync -->
