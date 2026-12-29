@@ -11,6 +11,7 @@ import type {
   RuleMap,
   TransactionRow,
 } from '../domain/models';
+import { createExclusive } from '../domain/exclusive';
 import { txChunkId, type MoneySyncLedger } from '../domain/sync-merge';
 
 export const KV_KEYS = [
@@ -88,6 +89,12 @@ export class MoneyStoreService {
     version: 1,
     stores: [{ name: 'tx', keyPath: 'id' }, { name: 'kv' }],
   });
+
+  /**
+   * Changes on this device and changes arriving from a sync take turns. Without this, a sync that has read the
+   * data but not yet written it back would erase anything saved in between.
+   */
+  readonly exclusive = createExclusive();
 
   private onMutation: ((mutation: MoneyStoreMutation) => void) | null = null;
 

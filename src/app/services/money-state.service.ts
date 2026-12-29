@@ -199,7 +199,11 @@ export class MoneyStateService {
     await this.store.setKv('taxonomy', TAXONOMY);
   }
 
-  async loadAll(): Promise<void> {
+  loadAll(): Promise<void> {
+    return this.store.exclusive(() => this.readAll());
+  }
+
+  private async readAll(): Promise<void> {
     await this.upgradeCategories();
     const allTx = await this.store.allTx();
     for (const r of allTx) if (!isComplete(r)) r.needsReview = true;
@@ -221,6 +225,7 @@ export class MoneyStateService {
     this.loaded.set(true);
   }
 
+  /** Shows what a sync just saved. Call it inside `store.exclusive`, together with the save. */
   async reloadFromStore(): Promise<void> {
     await this.upgradeCategories();
     const [allTx, rules, cats, profiles, batches, deleted, budgets] = await Promise.all([
@@ -241,26 +246,30 @@ export class MoneyStateService {
     this.deleted.set(new Set(deleted || []));
     this.budgets.set(budgets || {});
     this.drafts.set(new Map());
+    // An open import must drop rows another device already saved, and keep the rules it learned.
+    this.rebuildPending();
     this.pickDefaults();
     this.loaded.set(true);
   }
 
-  async clearLocalOnSignOut(): Promise<void> {
-    await this.store.eraseAll({ silent: true, clearLock: true });
-    this.tx.set([]);
-    this.rules.set({});
-    this.categories.set(structuredClone(DEFAULT_CATEGORIES));
-    this.profiles.set([]);
-    this.batches.set([]);
-    this.deleted.set(new Set());
-    this.budgets.set({});
-    this.drafts.set(new Map());
-    this.filter.set({});
-    this.pending.set(null);
-    this.month.set(null);
-    this.year.set(null);
-    this.openCat.set(null);
-    this.loaded.set(true);
+  clearLocalOnSignOut(): Promise<void> {
+    return this.store.exclusive(async () => {
+      await this.store.eraseAll({ silent: true, clearLock: true });
+      this.tx.set([]);
+      this.rules.set({});
+      this.categories.set(structuredClone(DEFAULT_CATEGORIES));
+      this.profiles.set([]);
+      this.batches.set([]);
+      this.deleted.set(new Set());
+      this.budgets.set({});
+      this.drafts.set(new Map());
+      this.filter.set({});
+      this.pending.set(null);
+      this.month.set(null);
+      this.year.set(null);
+      this.openCat.set(null);
+      this.loaded.set(true);
+    });
   }
 
   pickDefaults(): void {
@@ -277,7 +286,7 @@ export class MoneyStateService {
     await this.store.setKv('deleted', [...this.deleted()]);
   }
 
-  async saveCategories(cats: CategoryMap): Promise<void> {
+  private async saveCategories(cats: CategoryMap): Promise<void> {
     this.categories.set(cats);
     await this.store.setKv('categories', cats);
   }
@@ -307,139 +316,153 @@ export class MoneyStateService {
     }
   }
 
-  async addCategory(rawName: string, usePending = false): Promise<boolean> {
-    const name = rawName.trim();
-    if (!name) return false;
-    if (name.toLowerCase() === 'savings') {
-      this.toast.show('"Savings" is reserved.');
-      return false;
-    }
-    const target = usePending ? this.pendingCategories() : this.categories();
-    const existing = Object.keys(target).find(c => c.toLowerCase() === name.toLowerCase());
-    if (existing) {
-      this.toast.show(`Category "${existing}" already exists.`);
-      return false;
-    }
-    if (usePending) {
-      if (target === this.categories()) {
-        await this.saveCategories({ ...target, [name]: [] });
-      } else {
-        target[name] = [];
+  addCategory(rawName: string, usePending = false): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      const name = rawName.trim();
+      if (!name) return false;
+      if (name.toLowerCase() === 'savings') {
+        this.toast.show('"Savings" is reserved.');
+        return false;
       }
-      return true;
-    }
-    await this.saveCategories({ ...this.categories(), [name]: [] });
-    return true;
-  }
-
-  async addSub(cat: string, rawSub: string, usePending = false): Promise<boolean> {
-    const sub = rawSub.trim();
-    if (!sub) return false;
-    const target = usePending ? this.pendingCategories() : this.categories();
-    const existing = (target[cat] || []).find(s => s.toLowerCase() === sub.toLowerCase());
-    if (existing) {
-      this.toast.show(`"${existing}" already exists in ${cat}.`);
-      return false;
-    }
-    if (usePending) {
-      if (target === this.categories()) {
-        await this.saveCategories({ ...target, [cat]: [...(target[cat] || []), sub] });
-      } else {
-        target[cat] = [...(target[cat] || []), sub];
+      const target = usePending ? this.pendingCategories() : this.categories();
+      const existing = Object.keys(target).find(c => c.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        this.toast.show(`Category "${existing}" already exists.`);
+        return false;
       }
+      if (usePending) {
+        if (target === this.categories()) {
+          await this.saveCategories({ ...target, [name]: [] });
+        } else {
+          target[name] = [];
+        }
+        return true;
+      }
+      await this.saveCategories({ ...this.categories(), [name]: [] });
       return true;
-    }
-    const cur = this.categories();
-    await this.saveCategories({ ...cur, [cat]: [...(cur[cat] || []), sub] });
-    return true;
+    });
   }
 
-  async renameCategory(oldCat: string, newCat: string): Promise<boolean> {
-    try {
-      const res = domainRenameCategory(this.categoryState(), oldCat, newCat);
-      if (res.categories === this.categories()) return false;
-      await this.applyCategoryMutation(res);
-      const count = res.changedTx.length;
-      this.toast.show(
-        count
-          ? `Renamed to ${newCat.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
-          : `Renamed to ${newCat.trim()}.`,
-      );
+  addSub(cat: string, rawSub: string, usePending = false): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      const sub = rawSub.trim();
+      if (!sub) return false;
+      const target = usePending ? this.pendingCategories() : this.categories();
+      const existing = (target[cat] || []).find(s => s.toLowerCase() === sub.toLowerCase());
+      if (existing) {
+        this.toast.show(`"${existing}" already exists in ${cat}.`);
+        return false;
+      }
+      if (usePending) {
+        if (target === this.categories()) {
+          await this.saveCategories({ ...target, [cat]: [...(target[cat] || []), sub] });
+        } else {
+          target[cat] = [...(target[cat] || []), sub];
+        }
+        return true;
+      }
+      const cur = this.categories();
+      await this.saveCategories({ ...cur, [cat]: [...(cur[cat] || []), sub] });
       return true;
-    } catch (err) {
-      this.toast.show((err as Error).message);
-      return false;
-    }
+    });
   }
 
-  async renameSubcategory(cat: string, oldSub: string, newSub: string): Promise<boolean> {
-    try {
-      const res = domainRenameSubcategory(this.categoryState(), cat, oldSub, newSub);
-      if (res.categories === this.categories()) return false;
-      await this.applyCategoryMutation(res);
-      const count = res.changedTx.length;
-      this.toast.show(
-        count
-          ? `Renamed to ${newSub.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
-          : `Renamed to ${newSub.trim()}.`,
-      );
-      return true;
-    } catch (err) {
-      this.toast.show((err as Error).message);
-      return false;
-    }
+  renameCategory(oldCat: string, newCat: string): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      try {
+        const res = domainRenameCategory(this.categoryState(), oldCat, newCat);
+        if (res.categories === this.categories()) return false;
+        await this.applyCategoryMutation(res);
+        const count = res.changedTx.length;
+        this.toast.show(
+          count
+            ? `Renamed to ${newCat.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
+            : `Renamed to ${newCat.trim()}.`,
+        );
+        return true;
+      } catch (err) {
+        this.toast.show((err as Error).message);
+        return false;
+      }
+    });
   }
 
-  async moveSubcategory(fromCat: string, sub: string, toCat: string): Promise<boolean> {
-    try {
-      const res = domainMoveSubcategory(this.categoryState(), fromCat, sub, toCat);
-      if (res.categories === this.categories()) return false;
-      await this.applyCategoryMutation(res);
-      const count = res.changedTx.length;
-      this.toast.show(
-        count
-          ? `Moved ${sub} to ${toCat} (${count} transaction${count === 1 ? '' : 's'} updated).`
-          : `Moved ${sub} to ${toCat}.`,
-      );
-      return true;
-    } catch (err) {
-      this.toast.show((err as Error).message);
-      return false;
-    }
+  renameSubcategory(cat: string, oldSub: string, newSub: string): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      try {
+        const res = domainRenameSubcategory(this.categoryState(), cat, oldSub, newSub);
+        if (res.categories === this.categories()) return false;
+        await this.applyCategoryMutation(res);
+        const count = res.changedTx.length;
+        this.toast.show(
+          count
+            ? `Renamed to ${newSub.trim()} (${count} transaction${count === 1 ? '' : 's'} updated).`
+            : `Renamed to ${newSub.trim()}.`,
+        );
+        return true;
+      } catch (err) {
+        this.toast.show((err as Error).message);
+        return false;
+      }
+    });
   }
 
-  async deleteSubcategory(cat: string, sub: string, reassignTo?: ReassignTarget): Promise<boolean> {
-    try {
-      const res = domainDeleteSubcategory(this.categoryState(), cat, sub, reassignTo);
-      await this.applyCategoryMutation(res);
-      const count = res.changedTx.length;
-      this.toast.show(
-        count && reassignTo
-          ? `Removed ${sub} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
-          : `Removed ${sub}.`,
-      );
-      return true;
-    } catch (err) {
-      this.toast.show((err as Error).message);
-      return false;
-    }
+  moveSubcategory(fromCat: string, sub: string, toCat: string): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      try {
+        const res = domainMoveSubcategory(this.categoryState(), fromCat, sub, toCat);
+        if (res.categories === this.categories()) return false;
+        await this.applyCategoryMutation(res);
+        const count = res.changedTx.length;
+        this.toast.show(
+          count
+            ? `Moved ${sub} to ${toCat} (${count} transaction${count === 1 ? '' : 's'} updated).`
+            : `Moved ${sub} to ${toCat}.`,
+        );
+        return true;
+      } catch (err) {
+        this.toast.show((err as Error).message);
+        return false;
+      }
+    });
   }
 
-  async deleteCategory(cat: string, reassignTo?: ReassignTarget): Promise<boolean> {
-    try {
-      const res = domainDeleteCategory(this.categoryState(), cat, reassignTo);
-      await this.applyCategoryMutation(res);
-      const count = res.changedTx.length;
-      this.toast.show(
-        count && reassignTo
-          ? `Removed ${cat} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
-          : `Removed ${cat}.`,
-      );
-      return true;
-    } catch (err) {
-      this.toast.show((err as Error).message);
-      return false;
-    }
+  deleteSubcategory(cat: string, sub: string, reassignTo?: ReassignTarget): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      try {
+        const res = domainDeleteSubcategory(this.categoryState(), cat, sub, reassignTo);
+        await this.applyCategoryMutation(res);
+        const count = res.changedTx.length;
+        this.toast.show(
+          count && reassignTo
+            ? `Removed ${sub} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
+            : `Removed ${sub}.`,
+        );
+        return true;
+      } catch (err) {
+        this.toast.show((err as Error).message);
+        return false;
+      }
+    });
+  }
+
+  deleteCategory(cat: string, reassignTo?: ReassignTarget): Promise<boolean> {
+    return this.store.exclusive(async () => {
+      try {
+        const res = domainDeleteCategory(this.categoryState(), cat, reassignTo);
+        await this.applyCategoryMutation(res);
+        const count = res.changedTx.length;
+        this.toast.show(
+          count && reassignTo
+            ? `Removed ${cat} and moved ${count} transaction${count === 1 ? '' : 's'} to ${reassignTo.cat} → ${reassignTo.sub}.`
+            : `Removed ${cat}.`,
+        );
+        return true;
+      } catch (err) {
+        this.toast.show((err as Error).message);
+        return false;
+      }
+    });
   }
 
   async removeCategory(name: string): Promise<void> {
@@ -565,31 +588,37 @@ export class MoneyStateService {
     this.pending.set({ ...P, tab });
   }
 
-  async bringBackDeletedFromFile(ids: string[]): Promise<void> {
-    const nextDeleted = new Set(this.deleted());
-    for (const id of ids) nextDeleted.delete(id);
-    this.deleted.set(nextDeleted);
-    await this.saveDeleted();
-    this.rebuildPending();
+  bringBackDeletedFromFile(ids: string[]): Promise<void> {
+    return this.store.exclusive(async () => {
+      const nextDeleted = new Set(this.deleted());
+      for (const id of ids) nextDeleted.delete(id);
+      this.deleted.set(nextDeleted);
+      await this.saveDeleted();
+      this.rebuildPending();
+    });
   }
 
-  async rememberFormat(file: PendingCsvFile): Promise<void> {
-    const profile: CsvMapConfig = {
-      ...file.map,
-      id: file.signature,
-      custom: true,
-      headers: file.signature.split('|'),
-    };
-    const next = [...this.profiles().filter(p => p.id !== profile.id), profile];
-    this.profiles.set(next);
-    await this.store.setKv('profiles', next);
+  rememberFormat(file: PendingCsvFile): Promise<void> {
+    return this.store.exclusive(async () => {
+      const profile: CsvMapConfig = {
+        ...file.map,
+        id: file.signature,
+        custom: true,
+        headers: file.signature.split('|'),
+      };
+      const next = [...this.profiles().filter(p => p.id !== profile.id), profile];
+      this.profiles.set(next);
+      await this.store.setKv('profiles', next);
+    });
   }
 
-  async removeProfile(id: string): Promise<void> {
-    const next = this.profiles().filter(p => p.id !== id);
-    this.profiles.set(next);
-    await this.store.setKv('profiles', next);
-    this.toast.show('Saved bank format removed.');
+  removeProfile(id: string): Promise<void> {
+    return this.store.exclusive(async () => {
+      const next = this.profiles().filter(p => p.id !== id);
+      this.profiles.set(next);
+      await this.store.setKv('profiles', next);
+      this.toast.show('Saved bank format removed.');
+    });
   }
 
   reapplyMap(file: PendingCsvFile): void {
@@ -597,60 +626,62 @@ export class MoneyStateService {
     this.rebuildPending();
   }
 
-  async savePending(): Promise<void> {
-    const P = this.pending();
-    if (!P) return;
-    const totalCount = P.rows.length + P.history.length;
-    const ready =
-      totalCount > 0 &&
-      P.files.every(f => f.workbook || f.recognized) &&
-      P.rows.every(isComplete);
-    if (!ready) return;
+  savePending(): Promise<void> {
+    return this.store.exclusive(async () => {
+      const P = this.pending();
+      if (!P) return;
+      const totalCount = P.rows.length + P.history.length;
+      const ready =
+        totalCount > 0 &&
+        P.files.every(f => f.workbook || f.recognized) &&
+        P.rows.every(isComplete);
+      if (!ready) return;
 
-    if (P.removed.size) {
-      const nextDel = new Set(this.deleted());
-      P.removed.forEach(id => nextDel.add(id));
-      this.deleted.set(nextDel);
-      await this.saveDeleted();
-    }
+      if (P.removed.size) {
+        const nextDel = new Set(this.deleted());
+        P.removed.forEach(id => nextDel.add(id));
+        this.deleted.set(nextDel);
+        await this.saveDeleted();
+      }
 
-    const batchId = `b${Date.now()}`;
-    const fileNames = P.files.map(f => f.fileName);
-    const rows = [...P.rows, ...P.history].map(r => ({ ...r, batch: batchId }));
-    const workbook = P.files.find((f): f is PendingWorkbookFile => Boolean(f.workbook));
-    if (workbook) await this.saveCategories(withSavings(workbook.categories));
+      const batchId = `b${Date.now()}`;
+      const fileNames = P.files.map(f => f.fileName);
+      const rows = [...P.rows, ...P.history].map(r => ({ ...r, batch: batchId }));
+      const workbook = P.files.find((f): f is PendingWorkbookFile => Boolean(f.workbook));
+      if (workbook) await this.saveCategories(withSavings(workbook.categories));
 
-    const nextRules = structuredClone(P.rules);
-    for (const [id, e] of P.edits) {
-      learn(nextRules, { id, desc: e.desc, kind: e.kind, cat: e.cat, sub: e.sub }, { manual: true });
-    }
-    for (const r of P.rows) {
-      if (r.edited) continue;
-      if (r.kind === 'expense' && r.cat && !r.needsReview) learn(nextRules, r);
-    }
+      const nextRules = structuredClone(P.rules);
+      for (const [id, e] of P.edits) {
+        learn(nextRules, { id, desc: e.desc, kind: e.kind, cat: e.cat, sub: e.sub }, { manual: true });
+      }
+      for (const r of P.rows) {
+        if (r.edited) continue;
+        if (r.kind === 'expense' && r.cat && !r.needsReview) learn(nextRules, r);
+      }
 
-    await this.store.putTx(rows);
-    this.rules.set(nextRules);
-    await this.store.setKv('rules', nextRules);
-    const nextBatches = [{ id: batchId, at: new Date().toISOString(), files: fileNames, count: rows.length }, ...this.batches()];
-    this.batches.set(nextBatches);
-    await this.store.setKv('batches', nextBatches);
+      await this.store.putTx(rows);
+      this.rules.set(nextRules);
+      await this.store.setKv('rules', nextRules);
+      const nextBatches = [{ id: batchId, at: new Date().toISOString(), files: fileNames, count: rows.length }, ...this.batches()];
+      this.batches.set(nextBatches);
+      await this.store.setKv('batches', nextBatches);
 
-    const nextTx = [...this.tx(), ...rows];
-    this.tx.set(nextTx);
-    requestPersist();
+      const nextTx = [...this.tx(), ...rows];
+      this.tx.set(nextTx);
+      requestPersist();
 
-    const latest = P.rows.length
-      ? P.rows.map(monthOf).sort().pop() ?? null
-      : monthsPresent(nextTx).pop() ?? null;
-    this.pending.set(null);
-    this.filter.set({});
-    this.month.set(latest);
-    this.year.set(latest ? latest.slice(0, 4) : null);
-    this.scope.set('month');
-    this.openCat.set(null);
-    void this.router.navigateByUrl('/');
-    this.toast.show(`Saved ${rows.length} transactions.`);
+      const latest = P.rows.length
+        ? P.rows.map(monthOf).sort().pop() ?? null
+        : monthsPresent(nextTx).pop() ?? null;
+      this.pending.set(null);
+      this.filter.set({});
+      this.month.set(latest);
+      this.year.set(latest ? latest.slice(0, 4) : null);
+      this.scope.set('month');
+      this.openCat.set(null);
+      void this.router.navigateByUrl('/');
+      this.toast.show(`Saved ${rows.length} transactions.`);
+    });
   }
 
   /* ---------- Pending Row Actions ---------- */
@@ -769,163 +800,185 @@ export class MoneyStateService {
     if (!silent) this.toast.show('An unfinished category change was not saved.');
   }
 
-  async txChanged(row: TransactionRow, patch: Partial<TransactionRow>): Promise<void> {
-    const dMap = new Map(this.drafts());
-    if (!dMap.has(row.id)) {
-      dMap.set(row.id, {
-        kind: row.kind,
-        cat: row.cat,
-        sub: row.sub,
-        needsReview: row.needsReview,
-        edited: row.edited,
-      });
-    }
-    const updated: TransactionRow = { ...row, ...patch, edited: true };
-    updated.needsReview = !isComplete(updated);
-    const nextTx = this.tx().map(r => (r.id === updated.id ? updated : r));
+  txChanged(row: TransactionRow, patch: Partial<TransactionRow>): Promise<void> {
+    return this.store.exclusive(async () => {
+      const dMap = new Map(this.drafts());
+      if (!dMap.has(row.id)) {
+        dMap.set(row.id, {
+          kind: row.kind,
+          cat: row.cat,
+          sub: row.sub,
+          needsReview: row.needsReview,
+          edited: row.edited,
+        });
+      }
+      const updated: TransactionRow = { ...row, ...patch, edited: true };
+      updated.needsReview = !isComplete(updated);
+      const nextTx = this.tx().map(r => (r.id === updated.id ? updated : r));
 
-    if (!isComplete(updated)) {
+      if (!isComplete(updated)) {
+        this.drafts.set(dMap);
+        this.tx.set(nextTx);
+        return;
+      }
+
+      dMap.delete(updated.id);
       this.drafts.set(dMap);
       this.tx.set(nextTx);
-      return;
-    }
+      await this.store.putTx([updated]);
+      if (updated.splitOf) return;
 
-    dMap.delete(updated.id);
-    this.drafts.set(dMap);
-    this.tx.set(nextTx);
-    await this.store.putTx([updated]);
-    if (updated.splitOf) return;
+      const nextRules = structuredClone(this.rules());
+      learn(nextRules, updated, { manual: true });
+      this.rules.set(nextRules);
+      await this.store.setKv('rules', nextRules);
 
-    const nextRules = structuredClone(this.rules());
-    learn(nextRules, updated, { manual: true });
-    this.rules.set(nextRules);
-    await this.store.setKv('rules', nextRules);
+      this.offerApplyToOthers(updated, this.tx(), others => this.store.exclusive(async () => {
+        const otherIds = new Set(others.map(o => o.id));
+        const patchedOthers: TransactionRow[] = [];
+        const list = this.tx().map(r => {
+          if (!otherIds.has(r.id)) return r;
+          const copy: TransactionRow = { ...r, kind: updated.kind, cat: updated.cat, sub: updated.sub, needsReview: false, edited: true };
+          patchedOthers.push(copy);
+          return copy;
+        });
+        this.tx.set(list);
+        await this.store.putTx(patchedOthers);
+      }));
+    });
+  }
 
-    this.offerApplyToOthers(updated, this.tx(), async others => {
-      const otherIds = new Set(others.map(o => o.id));
-      const patchedOthers: TransactionRow[] = [];
-      const list = this.tx().map(r => {
-        if (!otherIds.has(r.id)) return r;
-        const copy: TransactionRow = { ...r, kind: updated.kind, cat: updated.cat, sub: updated.sub, needsReview: false, edited: true };
-        patchedOthers.push(copy);
-        return copy;
+  txRename(row: TransactionRow, next: string): Promise<void> {
+    return this.store.exclusive(async () => {
+      const copy = { ...row };
+      applyRenameToRow(copy, next);
+      const snap = this.drafts().get(row.id);
+      this.tx.set(this.tx().map(r => (r.id === copy.id ? copy : r)));
+      await this.store.putTx([{ ...copy, ...snap }]);
+      this.toast.show('Description saved.');
+    });
+  }
+
+  txSetAmount(row: TransactionRow, cents: number): Promise<void> {
+    return this.store.exclusive(async () => {
+      const copy = { ...row };
+      applyAmount(copy, cents);
+      const snap = this.drafts().get(row.id);
+      this.tx.set(this.tx().map(r => (r.id === copy.id ? copy : r)));
+      await this.store.putTx([{ ...copy, ...snap }]);
+      this.toast.show('Amount saved.');
+    });
+  }
+
+  txSplit(parent: TransactionRow, parts: SplitPartInput[], previous: TransactionRow[] = []): Promise<void> {
+    return this.store.exclusive(async () => {
+      const children = buildSplit(parent, parts);
+      const replaced = new Set([parent.id, ...previous.map(r => r.id)]);
+      await this.store.deleteTx([...replaced]);
+      await this.store.putTx(children);
+      this.tx.set([...this.tx().filter(r => !replaced.has(r.id)), ...children]);
+      const nextDrafts = new Map(this.drafts());
+      replaced.forEach(id => nextDrafts.delete(id));
+      this.drafts.set(nextDrafts);
+      this.toast.show('Split saved.');
+    });
+  }
+
+  txUnsplit(row: TransactionRow): Promise<void> {
+    return this.store.exclusive(async () => {
+      if (!row.splitOf || !row.splitParent) return;
+      const parts = this.tx().filter(r => r.splitOf === row.splitOf);
+      const ids = new Set(parts.map(r => r.id));
+      await this.store.deleteTx([...ids]);
+      await this.store.putTx([row.splitParent]);
+      this.tx.set([...this.tx().filter(r => !ids.has(r.id)), row.splitParent]);
+      const nextDrafts = new Map(this.drafts());
+      ids.forEach(id => nextDrafts.delete(id));
+      this.drafts.set(nextDrafts);
+      this.toast.show('Split undone.');
+    });
+  }
+
+  txRemove(row: TransactionRow): Promise<void> {
+    return this.store.exclusive(async () => {
+      const dMap = new Map(this.drafts());
+      let actualRow = row;
+      if (dMap.has(row.id)) {
+        actualRow = { ...row, ...dMap.get(row.id)! };
+        dMap.delete(row.id);
+        this.drafts.set(dMap);
+      }
+      this.tx.set(this.tx().filter(r => r.id !== row.id));
+      const nextDel = new Set(this.deleted());
+      nextDel.add(row.id);
+      if (row.splitOf) nextDel.add(row.splitOf);
+      this.deleted.set(nextDel);
+      await this.store.deleteTx([row.id]);
+      await this.saveDeleted();
+      this.pickDefaults();
+
+      this.toast.show(`Deleted ${actualRow.desc}.`, {
+        label: 'Undo',
+        run: () => this.store.exclusive(async () => {
+          this.tx.set([...this.tx(), actualRow]);
+          const del = new Set(this.deleted());
+          del.delete(actualRow.id);
+          this.deleted.set(del);
+          await this.store.putTx([actualRow]);
+          await this.saveDeleted();
+          this.pickDefaults();
+        }),
       });
-      this.tx.set(list);
-      await this.store.putTx(patchedOthers);
     });
   }
 
-  async txRename(row: TransactionRow, next: string): Promise<void> {
-    const copy = { ...row };
-    applyRenameToRow(copy, next);
-    const snap = this.drafts().get(row.id);
-    this.tx.set(this.tx().map(r => (r.id === copy.id ? copy : r)));
-    await this.store.putTx([{ ...copy, ...snap }]);
-    this.toast.show('Description saved.');
-  }
-
-  async txSetAmount(row: TransactionRow, cents: number): Promise<void> {
-    const copy = { ...row };
-    applyAmount(copy, cents);
-    const snap = this.drafts().get(row.id);
-    this.tx.set(this.tx().map(r => (r.id === copy.id ? copy : r)));
-    await this.store.putTx([{ ...copy, ...snap }]);
-    this.toast.show('Amount saved.');
-  }
-
-  async txSplit(parent: TransactionRow, parts: SplitPartInput[], previous: TransactionRow[] = []): Promise<void> {
-    const children = buildSplit(parent, parts);
-    const replaced = new Set([parent.id, ...previous.map(r => r.id)]);
-    await this.store.deleteTx([...replaced]);
-    await this.store.putTx(children);
-    this.tx.set([...this.tx().filter(r => !replaced.has(r.id)), ...children]);
-    const nextDrafts = new Map(this.drafts());
-    replaced.forEach(id => nextDrafts.delete(id));
-    this.drafts.set(nextDrafts);
-    this.toast.show('Split saved.');
-  }
-
-  async txUnsplit(row: TransactionRow): Promise<void> {
-    if (!row.splitOf || !row.splitParent) return;
-    const parts = this.tx().filter(r => r.splitOf === row.splitOf);
-    const ids = new Set(parts.map(r => r.id));
-    await this.store.deleteTx([...ids]);
-    await this.store.putTx([row.splitParent]);
-    this.tx.set([...this.tx().filter(r => !ids.has(r.id)), row.splitParent]);
-    const nextDrafts = new Map(this.drafts());
-    ids.forEach(id => nextDrafts.delete(id));
-    this.drafts.set(nextDrafts);
-    this.toast.show('Split undone.');
-  }
-
-  async txRemove(row: TransactionRow): Promise<void> {
-    const dMap = new Map(this.drafts());
-    let actualRow = row;
-    if (dMap.has(row.id)) {
-      actualRow = { ...row, ...dMap.get(row.id)! };
-      dMap.delete(row.id);
-      this.drafts.set(dMap);
-    }
-    this.tx.set(this.tx().filter(r => r.id !== row.id));
-    const nextDel = new Set(this.deleted());
-    nextDel.add(row.id);
-    if (row.splitOf) nextDel.add(row.splitOf);
-    this.deleted.set(nextDel);
-    await this.store.deleteTx([row.id]);
-    await this.saveDeleted();
-    this.pickDefaults();
-
-    this.toast.show(`Deleted ${actualRow.desc}.`, {
-      label: 'Undo',
-      run: async () => {
-        this.tx.set([...this.tx(), actualRow]);
-        const del = new Set(this.deleted());
-        del.delete(actualRow.id);
-        this.deleted.set(del);
-        await this.store.putTx([actualRow]);
-        await this.saveDeleted();
-        this.pickDefaults();
-      },
+  addManualTx(row: TransactionRow): Promise<void> {
+    return this.store.exclusive(async () => {
+      await this.store.putTx([row]);
+      this.tx.set([...this.tx(), row]);
+      this.filter.set({ ...this.filter(), month: monthOf(row) });
+      this.pickDefaults();
+      this.toast.show(`Added ${row.desc}.`);
     });
   }
 
-  async addManualTx(row: TransactionRow): Promise<void> {
-    await this.store.putTx([row]);
-    this.tx.set([...this.tx(), row]);
-    this.filter.set({ ...this.filter(), month: monthOf(row) });
-    this.pickDefaults();
-    this.toast.show(`Added ${row.desc}.`);
+  saveBudgets(next: BudgetMap): Promise<void> {
+    return this.store.exclusive(async () => {
+      this.budgets.set(next);
+      await this.store.setKv('budgets', next);
+      this.toast.show('Budgets saved.');
+    });
   }
 
-  async saveBudgets(next: BudgetMap): Promise<void> {
-    this.budgets.set(next);
-    await this.store.setKv('budgets', next);
-    this.toast.show('Budgets saved.');
+  undoBatch(b: ImportBatch): Promise<void> {
+    return this.store.exclusive(async () => {
+      const rows = this.tx().filter(r => r.batch === b.id);
+      await this.store.deleteTx(rows.map(r => r.id));
+      this.tx.set(this.tx().filter(r => r.batch !== b.id));
+      const nextBatches = this.batches().filter(x => x.id !== b.id);
+      this.batches.set(nextBatches);
+      await this.store.setKv('batches', nextBatches);
+      this.pickDefaults();
+      this.toast.show('Import removed.');
+    });
   }
 
-  async undoBatch(b: ImportBatch): Promise<void> {
-    const rows = this.tx().filter(r => r.batch === b.id);
-    await this.store.deleteTx(rows.map(r => r.id));
-    this.tx.set(this.tx().filter(r => r.batch !== b.id));
-    const nextBatches = this.batches().filter(x => x.id !== b.id);
-    this.batches.set(nextBatches);
-    await this.store.setKv('batches', nextBatches);
-    this.pickDefaults();
-    this.toast.show('Import removed.');
+  restoreFromBackup(data: BackupPayload): Promise<void> {
+    return this.store.exclusive(async () => {
+      await this.store.replaceAll(data);
+      await this.readAll();
+      void this.router.navigateByUrl('/');
+      this.toast.show('Backup restored.');
+    });
   }
 
-  async restoreFromBackup(data: BackupPayload): Promise<void> {
-    await this.store.replaceAll(data);
-    await this.loadAll();
-    void this.router.navigateByUrl('/');
-    this.toast.show('Backup restored.');
-  }
-
-  async eraseAllData(): Promise<void> {
-    await this.store.eraseAll({ silent: true });
-    await this.loadAll();
-    void this.router.navigateByUrl('/import');
-    this.toast.show('Erased.');
+  eraseAllData(): Promise<void> {
+    return this.store.exclusive(async () => {
+      await this.store.eraseAll({ silent: true });
+      await this.readAll();
+      void this.router.navigateByUrl('/import');
+      this.toast.show('Erased.');
+    });
   }
 
   filteredTransactions(): TransactionRow[] {
