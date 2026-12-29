@@ -251,7 +251,7 @@ function todayIso(): string {
             @for (item of splitItems(); track item.id) {
               <div class="border border-base-300 rounded-lg p-3 flex flex-col gap-2">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold uppercase tracking-wide opacity-70">
+                  <span class="text-xs font-semibold">
                     Split {{ $index + 1 }}
                   </span>
                   @if (splitItems().length > 1) {

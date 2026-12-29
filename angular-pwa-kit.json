@@ -1,11 +1,16 @@
 {
-  "kitVersion": "1.0.0",
+  "kitVersion": "1.1.0",
   "app": "money-manager",
   "name": "Money Manager",
   "port": 4182,
   "target": "src/app/kit",
   "modules": [
     "theme.css",
+    "fonts.css",
+    "fonts/anek-latin.woff2",
+    "fonts/anek-latin-ext.woff2",
+    "fonts/anek-tamil.woff2",
+    "fonts/OFL.txt",
     "dates.ts",
     "ics.ts",
     "idb.ts",
@@ -24,5 +29,5 @@
     "timer-bar.component.ts",
     "app-shell.component.ts"
   ],
-  "syncedAt": "2026-12-15"
+  "syncedAt": "2026-12-29"
 }

@@ -3,6 +3,7 @@ import { isComplete } from '../domain/classify';
 import { fmt, prettyDate } from '../domain/format';
 import type { CategoryMap, TransactionRow, TxKind } from '../domain/models';
 import { decodeHtmlEntities, parseAmount } from '../domain/parse';
+import { RowMenuComponent } from './row-menu.component';
 
 const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
   { value: 'expense', label: 'Expense' },
@@ -15,6 +16,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
   selector: 'mm-tx-row',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RowMenuComponent],
   template: `
     <div
       class="tx flex flex-col gap-2"
@@ -22,76 +24,76 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
       [class.off]="row().kind === 'transfer'"
       [attr.data-id]="row().id"
     >
-      <div class="flex flex-wrap items-start justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-sm">
-          <span class="opacity-70 whitespace-nowrap">{{ prettyDate(row().date) }}</span>
-          <span class="opacity-50">·</span>
-          <span class="opacity-80 whitespace-nowrap">{{ row().account }}</span>
-          <span class="opacity-50">·</span>
-
+      <div class="flex flex-wrap sm:flex-nowrap items-start gap-x-3 gap-y-2">
+        <div class="min-w-0 flex-1 basis-40">
           @if (editingDesc()) {
-            <span class="desc-edit inline-flex flex-wrap items-center gap-1">
+            <span class="desc-edit flex flex-wrap items-center gap-2">
               <input
                 type="text"
-                class="input input-bordered input-xs w-64 max-w-full"
+                class="input input-bordered w-72 max-w-full"
                 aria-label="New description"
                 [value]="descDraft()"
                 (input)="descDraft.set($any($event.target).value)"
                 (keydown.enter)="commitDesc()"
                 (keydown.escape)="cancelDesc()"
               />
-              <button type="button" class="btn btn-primary btn-xs" (click)="commitDesc()">Save</button>
-              <button type="button" class="btn btn-ghost btn-xs" (click)="cancelDesc()">Cancel</button>
+              <button type="button" class="btn btn-primary btn-sm" (click)="commitDesc()">Save</button>
+              <button type="button" class="btn btn-ghost btn-sm" (click)="cancelDesc()">Cancel</button>
             </span>
           } @else {
-            <strong class="break-words">{{ decodeHtmlEntities(row().desc) }}</strong>
+            <strong class="wrap-anywhere">{{ decodeHtmlEntities(row().desc) }}</strong>
+          }
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <span class="opacity-80">{{ prettyDate(row().date) }} · {{ row().account }}</span>
             @if (row().splitOf) {
-              <span class="badge badge-info badge-sm">Split</span>
+              <span class="badge badge-outline badge-info badge-sm">Split</span>
             }
             @if (row().needsReview) {
-              <span class="badge badge-warning badge-sm">Needs review</span>
+              <span class="badge badge-outline badge-warning badge-sm">Needs review</span>
             }
-            <button type="button" class="btn btn-ghost btn-xs" (click)="startDescEdit()">
-              Edit description
-            </button>
-          }
+          </div>
         </div>
 
-        <div class="flex items-center gap-2 ml-auto shrink-0">
+        <div class="flex items-center gap-1 ml-auto">
           @if (editingAmt()) {
-            <span class="amt-edit inline-flex items-center gap-1">
+            <span class="amt-edit inline-flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 inputmode="decimal"
-                class="input input-bordered input-xs w-24 text-right tabular-nums"
+                class="input input-bordered w-28 text-right"
                 aria-label="New amount"
                 [value]="amtDraft()"
                 (input)="amtDraft.set($any($event.target).value)"
                 (keydown.enter)="commitAmt()"
                 (keydown.escape)="cancelAmt()"
               />
-              <button type="button" class="btn btn-primary btn-xs" (click)="commitAmt()">Save</button>
-              <button type="button" class="btn btn-ghost btn-xs" (click)="cancelAmt()">Cancel</button>
+              <button type="button" class="btn btn-primary btn-sm" (click)="commitAmt()">Save</button>
+              <button type="button" class="btn btn-ghost btn-sm" (click)="cancelAmt()">Cancel</button>
             </span>
           } @else {
             <span
-              class="font-semibold tabular-nums text-base"
+              class="font-semibold text-lg whitespace-nowrap"
               [class.text-success]="row().kind === 'income' || row().kind === 'savings'"
-              [class.opacity-60]="row().kind === 'transfer'"
             >
               {{ amtText() }}
             </span>
-            @if (!row().splitOf) {
-              <button type="button" class="btn btn-ghost btn-xs" (click)="startAmtEdit()">
-                Edit amount
-              </button>
-            }
           }
+          <mm-row-menu [label]="'Actions for ' + decodeHtmlEntities(row().desc)">
+            <button type="button" class="btn btn-ghost btn-sm" (click)="startDescEdit()">Edit description</button>
+            @if (row().splitOf) {
+              <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Edit split</button>
+              <button type="button" class="btn btn-ghost btn-sm" (click)="unsplitRequested.emit()">Undo split</button>
+            } @else {
+              <button type="button" class="btn btn-ghost btn-sm" (click)="startAmtEdit()">Edit amount</button>
+              <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Split</button>
+            }
+            <button type="button" class="btn btn-ghost btn-sm text-error" (click)="removed.emit()">Delete</button>
+          </mm-row-menu>
         </div>
       </div>
 
       @if (row().origDesc || row().origCents != null || row().splitParent) {
-        <div class="flex flex-wrap gap-2 text-xs opacity-70">
+        <div class="flex flex-wrap gap-2 text-xs opacity-80">
           @if (row().origDesc) {
             <span>originally: {{ row().origDesc }}</span>
           }
@@ -104,9 +106,9 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
         </div>
       }
 
-      <div class="tx-controls flex flex-wrap items-center gap-2">
+      <div class="tx-controls grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         <select
-          class="select select-bordered select-sm min-h-9"
+          class="select select-bordered select-sm w-full sm:w-auto"
           aria-label="Type"
           (change)="onKindChange($any($event.target).value)"
         >
@@ -117,7 +119,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
 
         @if (row().kind === 'expense') {
           <select
-            class="select select-bordered select-sm min-h-9"
+            class="select select-bordered select-sm w-full sm:w-auto"
             aria-label="Category"
             [class.missing]="!row().cat"
             (change)="onCatChange($any($event.target))"
@@ -130,7 +132,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
           </select>
 
           <select
-            class="select select-bordered select-sm min-h-9"
+            class="select select-bordered select-sm w-full sm:w-auto"
             aria-label="Subcategory"
             [class.missing]="!row().sub"
             [disabled]="!row().cat"
@@ -152,7 +154,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
           }
         } @else if (row().kind === 'income') {
           <select
-            class="select select-bordered select-sm min-h-9"
+            class="select select-bordered select-sm w-full sm:w-auto"
             aria-label="Income source"
             (change)="onIncomeSourceChange($any($event.target))"
           >
@@ -164,7 +166,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
           </select>
         } @else if (row().kind === 'savings') {
           <select
-            class="select select-bordered select-sm min-h-9"
+            class="select select-bordered select-sm w-full sm:w-auto"
             aria-label="Savings subcategory"
             [class.missing]="!row().sub"
             (change)="onSavingsSubChange($any($event.target))"
@@ -179,31 +181,14 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
             <span class="text-xs text-warning font-medium">Choose a subcategory to save</span>
           }
         } @else {
-          <span class="text-xs opacity-70">Not included in spending or income totals.</span>
+          <span class="text-xs opacity-80">Not included in spending or income totals.</span>
         }
 
-        <div class="flex flex-wrap items-center gap-1 ml-auto">
-          @if (row().needsReview && incompleteReady()) {
-            <button type="button" class="btn btn-outline btn-success btn-xs" (click)="looksRight()">
-              Looks right
-            </button>
-          }
-          @if (row().splitOf) {
-            <button type="button" class="btn btn-ghost btn-xs" (click)="splitRequested.emit()">
-              Edit split
-            </button>
-            <button type="button" class="btn btn-ghost btn-xs" (click)="unsplitRequested.emit()">
-              Undo split
-            </button>
-          } @else {
-            <button type="button" class="btn btn-ghost btn-xs" (click)="splitRequested.emit()">
-              Split
-            </button>
-          }
-          <button type="button" class="btn btn-ghost btn-xs text-error" (click)="removed.emit()">
-            Delete
+        @if (row().needsReview && incompleteReady()) {
+          <button type="button" class="btn btn-outline btn-success btn-sm sm:ml-auto" (click)="looksRight()">
+            Looks right
           </button>
-        </div>
+        }
       </div>
     </div>
   `,

@@ -10,11 +10,11 @@ import { LockService } from './services/lock.service';
 import { MoneyStateService } from './services/money-state.service';
 
 const NAV_ITEMS: KitNavItem[] = [
-  { label: 'Dashboard', path: '/', exact: true },
-  { label: 'Transactions', path: '/tx' },
-  { label: 'Import', path: '/import' },
-  { label: 'Categories', path: '/categories' },
-  { label: 'Data', path: '/data' },
+  { label: 'Overview', path: '/', icon: 'overview', exact: true },
+  { label: 'Transactions', path: '/tx', icon: 'list' },
+  { label: 'Import', path: '/import', icon: 'import' },
+  { label: 'Categories', path: '/categories', icon: 'tag' },
+  { label: 'Settings', path: '/data', icon: 'settings' },
 ];
 
 @Component({

@@ -53,6 +53,6 @@ Built with standalone, zoneless Angular (Signals, `@if`/`@for`, hash routing), *
 | `src/app/kit/` | Shared `angular-pwa-kit` theme, IndexedDB helper, shell, toast, confirm dialog, and SVG chart utilities |
 | `ngsw-config.json` | Offline asset caching via `@angular/service-worker` |
 
-- **Bank formats:** No banks are hardcoded in code. Drop any bank or credit card CSV on the Import screen once to choose the account name, account type (`Bank / Debit` or `Credit Card`), and column layout; saved formats stay in local IndexedDB (synced E2EE when signed in) and can be removed under **Data & Settings → Saved bank formats**.
+- **Bank formats:** No banks are hardcoded in code. Drop any bank or credit card CSV on the Import screen once to choose the account name, account type (`Bank / Debit` or `Credit Card`), and column layout; saved formats stay in local IndexedDB (synced E2EE when signed in) and can be removed under **Settings → Saved bank formats**.
 - **Data continuity:** Preserves IndexedDB `'monthly-expense'` (v1: `tx` keyed by `id` and `kv`), automatic pre-v3 category taxonomy upgrade (`TAXONOMY = 3`, keeping `beforeTaxonomy2` snapshot), PBKDF2-SHA256 (600,000 iterations) + AES-GCM-256 `.backup` format, saved CSV profiles, and WebAuthn device passkey lock records.
 - **Security:** Enforces a strict Content Security Policy with zero external network requests.

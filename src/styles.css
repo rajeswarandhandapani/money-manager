@@ -1,33 +1,67 @@
 /* Money Manager layers on top of angular-pwa-kit Tailwind CSS v4 + DaisyUI v5 theme. */
+@import "./app/kit/fonts.css";
 @import "./app/kit/theme.css";
 
 :root {
-  --mm-income: var(--color-info);
-  --mm-expense: var(--color-warning);
-  --mm-savings: var(--color-success);
-  --mm-bar: var(--color-info);
-  --mm-c1: var(--color-info);
-  --mm-c2: var(--color-warning);
-  --mm-c3: var(--color-success);
-  --mm-c4: #d97706;
-  --mm-c5: #db2777;
-  --mm-c6: #0d9488;
-  --mm-c-other: color-mix(in oklab, var(--color-base-content) 26%, var(--color-base-200));
+  --app-accent: #0b7657;
+  --app-accent-dark: #7bdcb8;
+
+  /* Chart colours: at least 3:1 on the card, and neighbours stay apart for colour-blind readers. */
+  --mm-income: #1f6fd0;
+  --mm-expense: #c2500f;
+  --mm-savings: #00806b;
+  --mm-c1: #257de0;
+  --mm-c2: #c2500f;
+  --mm-c3: #00917a;
+  --mm-c4: #a87400;
+  --mm-c5: #d04a86;
+  --mm-c6: #5b3fd0;
+  --mm-c-other: #7d8287;
+  --mm-bar: var(--color-primary);
 }
 
-/* Money Manager layout widths: Dashboard fills viewport width; other pages keep 1040px reading width. */
-.app-header-inner {
-  max-width: none;
-  padding-inline: 20px;
+:root[data-theme="dark"] {
+  --mm-income: #338ced;
+  --mm-expense: #e76624;
+  --mm-savings: #00a888;
+  --mm-c1: #338ced;
+  --mm-c2: #e76624;
+  --mm-c3: #00a888;
+  --mm-c4: #d28e05;
+  --mm-c5: #e24d8b;
+  --mm-c6: #9887ef;
+  --mm-c-other: #8f959b;
 }
 
-.app-main {
-  max-width: 1040px;
-  padding: 20px;
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --mm-income: #338ced;
+    --mm-expense: #e76624;
+    --mm-savings: #00a888;
+    --mm-c1: #338ced;
+    --mm-c2: #e76624;
+    --mm-c3: #00a888;
+    --mm-c4: #d28e05;
+    --mm-c5: #e24d8b;
+    --mm-c6: #9887ef;
+    --mm-c-other: #8f959b;
+  }
 }
 
-.app-main:has(mm-dashboard-page) {
-  max-width: none;
+/* Fields match the kit's 44px buttons. 16px text stops iPhones zooming in on focus. */
+.input,
+.select {
+  min-height: 2.75rem;
+  font-size: 1rem;
+}
+
+/* Five tabs: give longer names more room, so "Transactions" fits on a 360px phone. */
+@media (max-width: 639.98px) {
+  .app-tab { flex: 1 1 auto; }
+}
+
+body.locked {
+  padding-bottom: 0;
 }
 
 body.locked .app-header,
@@ -124,7 +158,7 @@ body.dragging .drop {
   min-width: 0;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 1199.98px) {
   .dash {
     display: flex;
     flex-direction: column;
@@ -156,6 +190,8 @@ body.dragging .drop {
   width: 100%;
   background: none;
   border: 0;
+  min-height: 44px;
+  align-content: center;
   padding: 7px 6px;
   cursor: pointer;
   text-align: left;
@@ -211,8 +247,8 @@ body.dragging .drop {
 
 .bar-note {
   grid-column: 1 / -1;
-  font-size: 0.8rem;
-  opacity: 0.75;
+  font-size: var(--text-xs);
+  opacity: 0.8;
 }
 
 .bar-note.over {
@@ -237,7 +273,7 @@ body.dragging .drop {
 
 .tick {
   fill: color-mix(in oklab, var(--color-base-content) 68%, transparent);
-  font-size: 11px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -260,14 +296,27 @@ body.dragging .drop {
 }
 
 .seg-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
   fill: var(--color-base-100);
   pointer-events: none;
 }
 
 .seg-label.tiny {
-  font-size: 9px;
+  font-size: 11px;
+}
+
+/* A thin gap between stacked segments, so they do not rely on colour alone. */
+.seg-rect {
+  stroke: var(--color-base-100);
+  stroke-width: 1.5;
+}
+
+/* Charts shrink to about half size on phones, so their text is drawn larger to stay readable. */
+@media (max-width: 639.98px) {
+  .chart-plot svg { overflow: visible; }
+  .tick { font-size: 23px; }
+  .seg-label, .seg-label.tiny { font-size: 21px; }
 }
 
 .seg-label.neutral {
@@ -278,8 +327,7 @@ body.dragging .drop {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
-  font-size: 0.85rem;
-  opacity: 0.85;
+  font-size: var(--text-xs);
   margin-bottom: 8px;
 }
 
@@ -317,9 +365,9 @@ body.dragging .drop {
   background: transparent;
   border: 0;
   padding: 6px 14px;
-  min-height: 40px;
+  min-height: 44px;
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
 }
 
 .seg button[aria-pressed="true"] {
@@ -329,6 +377,16 @@ body.dragging .drop {
 }
 
 /* Yearly matrix sticky first column */
+.matrix,
+.matrix tr {
+  font-size: var(--text-xs);
+}
+
+.matrix .link {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 .matrix th:first-child,
 .matrix tbody th,
 .matrix tfoot th {
@@ -339,6 +397,52 @@ body.dragging .drop {
 
 .savebar {
   position: sticky;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
   z-index: 25;
 }
+
+/* Overview figures: rows on phones, tiles from 640px. */
+.stat {
+  display: grid;
+  grid-template: "label figure" auto "note figure" auto / minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 12px 16px;
+  font-size: var(--text-xs);
+}
+
+.stat > :first-child { grid-area: label; font-size: var(--text-sm); font-weight: 600; }
+.stat > b { grid-area: figure; font-size: var(--text-xl); }
+.stat > :last-child { grid-area: note; }
+
+@media (min-width: 640px) {
+  .stat {
+    grid-template: "label" auto "figure" auto "note" 1fr / minmax(0, 1fr);
+    row-gap: 2px;
+    padding: 16px;
+  }
+}
+
+/* Row actions */
+mm-row-menu {
+  position: relative;
+  flex: none;
+}
+
+.row-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 15;
+  scroll-margin-bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
+  min-width: 190px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-base-100);
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.75rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+
+.row-menu .btn { justify-content: flex-start; font-weight: 500; }

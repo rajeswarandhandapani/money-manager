@@ -14,7 +14,7 @@ const PAGE_SIZE = 60;
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [TxRowComponent],
   template: `
-    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-2xl font-bold tracking-tight">Transactions</h1>
       <button id="add-tx" type="button" class="btn btn-primary btn-sm" (click)="modals.openAddTx()">
         + Add transaction
@@ -22,11 +22,11 @@ const PAGE_SIZE = 60;
     </div>
 
     <!-- Filters -->
-    <div class="card bg-base-100 border border-base-300 mb-4">
-      <div class="card-body p-3 flex flex-wrap flex-row items-center gap-2">
+    <div class="card bg-base-100 border border-base-300">
+      <div class="card-body p-3 grid grid-cols-2 sm:flex sm:flex-wrap sm:flex-row items-center gap-2">
         <input
           type="search"
-          class="input input-bordered input-sm flex-1 min-w-44"
+          class="input input-bordered input-sm col-span-2 w-full sm:w-auto sm:flex-1 sm:min-w-44"
           placeholder="Search description or category…"
           aria-label="Search transactions"
           [value]="state.filter().q || ''"
@@ -34,7 +34,7 @@ const PAGE_SIZE = 60;
         />
 
         <select
-          class="select select-bordered select-sm min-h-9"
+          class="select select-bordered select-sm w-full sm:w-auto"
           aria-label="Month"
           (change)="patchFilter({ month: $any($event.target).value })"
         >
@@ -48,7 +48,7 @@ const PAGE_SIZE = 60;
         </select>
 
         <select
-          class="select select-bordered select-sm min-h-9"
+          class="select select-bordered select-sm w-full sm:w-auto"
           aria-label="Account"
           (change)="patchFilter({ account: $any($event.target).value })"
         >
@@ -59,7 +59,7 @@ const PAGE_SIZE = 60;
         </select>
 
         <select
-          class="select select-bordered select-sm min-h-9"
+          class="select select-bordered select-sm w-full sm:w-auto"
           aria-label="Category"
           (change)="patchFilter({ cat: $any($event.target).value })"
         >
@@ -71,7 +71,7 @@ const PAGE_SIZE = 60;
         </select>
 
         <select
-          class="select select-bordered select-sm min-h-9"
+          class="select select-bordered select-sm w-full sm:w-auto"
           aria-label="Show"
           (change)="patchFilter({ show: $any($event.target).value })"
         >
@@ -89,7 +89,7 @@ const PAGE_SIZE = 60;
       </div>
     </div>
 
-    <div id="tx-count" class="text-sm opacity-75 mb-2">{{ countSummary() }}</div>
+    <div id="tx-count" class="text-sm opacity-80 -mb-2">{{ countSummary() }}</div>
 
     <div id="tx-list" class="flex flex-col gap-2">
       @for (r of visibleRows(); track r.id) {
@@ -110,7 +110,7 @@ const PAGE_SIZE = 60;
     </div>
 
     @if (visibleRows().length < filtered().length) {
-      <div class="flex justify-center mt-4">
+      <div class="flex justify-center">
         <button type="button" class="btn btn-outline btn-sm" (click)="showMore()">
           Show more ({{ filtered().length - visibleRows().length }} left)
         </button>

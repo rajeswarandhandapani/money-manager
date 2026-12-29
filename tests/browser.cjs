@@ -159,9 +159,14 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('request', r => { if (!/^(http:\/\/localhost|https:\/\/sync\.rajeswarandhandapani\.com|blob:|data:)/.test(r.url())) external.push(r.url()); });
-  const NAV_LABELS = { dashboard: 'Dashboard', tx: 'Transactions', import: 'Import', categories: 'Categories', data: 'Data' };
+  const NAV_LABELS = { dashboard: 'Overview', tx: 'Transactions', import: 'Import', categories: 'Categories', data: 'Settings' };
   const nav = v => page.locator('nav button', { hasText: NAV_LABELS[v] }).click();
   const kpi = id => page.locator(`#kpi-${id} b`).textContent();
+  // Row actions sit behind one menu button.
+  const rowAction = async (row, name) => {
+    await row.getByRole('button', { name: /^Actions for/ }).click();
+    await row.locator('.row-menu').getByRole('button', { name, exact: typeof name === 'string' }).click();
+  };
   const step = name => console.log(`  ok  ${name}`);
 
   await page.goto(URL);
@@ -197,7 +202,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   step('category and subcategory can be changed before saving, and applied to the same merchant');
 
   const renamed = page.locator('.tx', { hasText: 'SHOE SHOP' }).nth(1);
-  await renamed.getByRole('button', { name: 'Edit description' }).click();
+  await rowAction(renamed, 'Edit description');
   const descInput = page.getByLabel('New description');
   const descSave = page.locator('.desc-edit').getByRole('button', { name: 'Save', exact: true });
   await descInput.fill('Returned school shoes');
@@ -210,7 +215,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await rowFor(page, 'CORNER RENT').getByLabel('Type').selectOption('expense');
   await rowFor(page, 'CORNER RENT').getByLabel('Category', { exact: true }).selectOption('Housing');
   await rowFor(page, 'CORNER RENT').getByLabel('Subcategory').selectOption('Rent');
-  const del = text => rowFor(page, text).getByRole('button', { name: /^Delete/ }).click();
+  const del = text => rowAction(rowFor(page, text), /^Delete/);
   await del('DELETE ME STORE');
   await page.locator('.tx', { hasText: 'DELETE ME STORE' }).waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Undo' }).click();
@@ -331,12 +336,12 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   assert.equal(await page.locator('.tx strong:has-text("Returned school shoes")').count(), 1);
 
   const corner = () => rowFor(page, 'CORNER RENT');
-  await corner().getByRole('button', { name: 'Edit description' }).click();
+  await rowAction(corner(), 'Edit description');
   await descInput.fill('Cancelled wording');
   await page.keyboard.press('Escape');
   await page.locator('.desc-edit').waitFor({ state: 'detached' });
   assert.equal(await page.locator('.tx strong:has-text("Cancelled wording")').count(), 0);
-  await corner().getByRole('button', { name: 'Edit description' }).click();
+  await rowAction(corner(), 'Edit description');
   await descInput.fill('   ');
   await descSave.click();
   await page.waitForTimeout(50);
@@ -364,10 +369,10 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   assert.equal(await rowFor(page, 'CORNER RENT').getByLabel('Category', { exact: true }).inputValue(), 'Housing');
   step('a category with no subcategory is not saved on the Transactions screen');
 
-  await rowFor(page, '<img').getByRole('button', { name: /^Delete/ }).click();
+  await rowAction(rowFor(page, '<img'), /^Delete/);
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.waitForSelector('.tx:has-text("<img")');
-  await rowFor(page, '<img').getByRole('button', { name: /^Delete/ }).click();
+  await rowAction(rowFor(page, '<img'), /^Delete/);
   await page.waitForTimeout(150);
   await page.reload();
   await unlockVault(page);
@@ -544,7 +549,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
 
   await nav('tx');
   await page.waitForSelector('#tx-list .tx');
-  await rowFor(page, 'Card coffee').getByRole('button', { name: /^Delete/ }).click();
+  await rowAction(rowFor(page, 'Card coffee'), /^Delete/);
   await page.waitForTimeout(150);
   await rowFor(page, 'Cash at farmers market').getByLabel('Type').selectOption('savings');
   await rowFor(page, 'Cash at farmers market').getByLabel('Savings subcategory').waitFor();
@@ -589,7 +594,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.waitForSelector('.tx:has-text("AMOUNT FIX")');
   const amountInput = page.getByLabel('New amount');
   const amountSave = page.locator('.amt-edit').getByRole('button', { name: 'Save', exact: true });
-  await rowFor(page, 'AMOUNT FIX').getByRole('button', { name: 'Edit amount' }).click();
+  await rowAction(rowFor(page, 'AMOUNT FIX'), 'Edit amount');
   await amountInput.fill('0');
   await amountSave.click();
   await page.waitForTimeout(50);
@@ -602,7 +607,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await rowFor(page, 'AMOUNT FIX').getByLabel('Subcategory').selectOption('Furniture');
   step('an amount can be edited during import, zero is refused, and the original is kept');
 
-  await rowFor(page, 'SPLIT STORE').getByRole('button', { name: 'Split', exact: true }).click();
+  await rowAction(rowFor(page, 'SPLIT STORE'), 'Split');
   const splitSave = page.locator('#split-save');
   const splitBaseAmt = () => page.locator('#split-base-amount').textContent();
   const splitSummary = () => page.locator('#split-summary').textContent();
@@ -640,7 +645,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
 
   await nav('tx');
   await page.waitForSelector('.tx:has-text("AMOUNT FIX")');
-  await rowFor(page, 'AMOUNT FIX').getByRole('button', { name: 'Edit amount' }).click();
+  await rowAction(rowFor(page, 'AMOUNT FIX'), 'Edit amount');
   await amountInput.fill('30');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Amount saved'));
@@ -662,7 +667,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
 
   await nav('tx');
   await page.waitForSelector('.tx:has-text("Household part")');
-  await rowFor(page, 'Household part').getByRole('button', { name: 'Edit split' }).click();
+  await rowAction(rowFor(page, 'Household part'), 'Edit split');
   assert.equal(await splitItem(1, 'description').inputValue(), 'Household part');
   assert.equal((await splitBaseAmt()).trim(), '$60.00');
   await splitItem(1, 'amount').fill('30');
@@ -670,12 +675,12 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await splitSave.click();
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Split saved'));
   assert.match(await rowFor(page, 'Household part').textContent(), /\$30\.00/);
-  await rowFor(page, 'Household part').getByRole('button', { name: 'Undo split' }).click();
+  await rowAction(rowFor(page, 'Household part'), 'Undo split');
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Split undone'));
   await page.locator('.tx strong:has-text("Household part")').waitFor({ state: 'detached' });
   assert.equal(await page.locator('.tx strong:has-text("Household part")').count(), 0);
   assert.match(await rowFor(page, 'SPLIT STORE').textContent(), /\$100\.00/);
-  await rowFor(page, 'SPLIT STORE').getByRole('button', { name: 'Split', exact: true }).click();
+  await rowAction(rowFor(page, 'SPLIT STORE'), 'Split');
   await splitItem(1, 'amount').fill('10');
   await page.locator('dialog').getByRole('button', { name: 'Cancel' }).click();
   await nav('dashboard');
@@ -692,14 +697,20 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.getByLabel('New subcategory in Pets', { exact: true }).fill('Vet');
   await page.getByLabel('Add subcategory to Pets', { exact: true }).click();
   await page.locator('[data-category="Pets"]', { hasText: 'Vet' }).waitFor();
+  await page.getByLabel('Actions for Vet in Pets', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.row-menu').count(), 0, 'Escape closes the menu');
+  await page.getByLabel('Actions for Vet in Pets', { exact: true }).click();
   await page.getByLabel('Rename Vet in Pets', { exact: true }).click();
   await page.locator('dialog input').fill('Vet Care');
   await page.locator('dialog').getByRole('button', { name: 'Rename' }).click();
   await page.locator('[data-category="Pets"]', { hasText: 'Vet Care' }).waitFor();
+  await page.getByLabel('Actions for Vet Care in Pets', { exact: true }).click();
   await page.getByLabel('Move Vet Care from Pets', { exact: true }).click();
   await page.getByLabel('Destination category', { exact: true }).selectOption('Household');
   await page.click('#move-sub-confirm');
   await page.locator('[data-category="Household"]', { hasText: 'Vet Care' }).waitFor();
+  await page.getByLabel('Actions for Pets', { exact: true }).click();
   await page.getByLabel('Delete Pets', { exact: true }).click();
   await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
   await page.locator('[data-category="Pets"]').waitFor({ state: 'detached' });
@@ -729,6 +740,11 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.reload();
   await unlockVault(page);
   await page.waitForSelector('#kpi-spent', { timeout: 15000 });
+  const fonts = await page.evaluate(async () => [
+    ...(await document.fonts.load('17px "Anek Latin"', 'Overview')),
+    ...(await document.fonts.load('17px "Anek Tamil"', 'தமிழ்')),
+  ].map(f => `${f.family.replaceAll('"', '')} ${f.status}`));
+  assert.deepEqual(fonts, ['Anek Latin loaded', 'Anek Tamil loaded'], 'fonts load offline');
   await context.setOffline(false);
   step('works with no internet');
 
@@ -745,6 +761,13 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
     await page.waitForTimeout(200);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `${v} overflows by ${overflow}px on a phone`);
+    // Every control is at least 44px tall, apart from the shared account card.
+    const small = await page.evaluate(() => [...document.querySelectorAll('button, a[href], select, input')]
+      .filter(e => !e.closest('kit-cloud-sync-card') && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 43.5)
+      .map(e => e.getAttribute('aria-label') || e.textContent.trim()));
+    assert.deepEqual(small, [], `${v} has controls under 44px`);
+    const cut = await page.evaluate(() => [...document.querySelectorAll('.app-tab > span')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
+    assert.deepEqual(cut, [], `tab names are cut off on ${v}`);
   }
   await nav('dashboard');
   await page.waitForSelector('.seg [data-scope=year]');
@@ -756,14 +779,35 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.setViewportSize({ width: 1900, height: 900 });
   await page.waitForSelector('mm-dashboard-page');
   const mainWidth = () => page.evaluate(() => document.querySelector('main').getBoundingClientRect().width);
-  assert.equal(await mainWidth(), 1900);
+  assert.equal(await mainWidth(), 1400);
   await nav('tx');
   await page.waitForSelector('#tx-list');
-  assert.equal(await mainWidth(), 1040);
+  assert.equal(await mainWidth(), 1120);
   await nav('dashboard');
   await page.setViewportSize({ width: 360, height: 740 });
-  step('the Dashboard uses the full width, and other pages stay at reading width');
+  step('the Overview is wide, and other pages are narrower');
   step('no sideways scrolling at phone width');
+
+  await nav('categories');
+  const lowRow = page.getByRole('button', { name: /^Actions for/ }).nth(6);
+  await lowRow.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().bottom - (innerHeight - 70)));
+  await lowRow.click();
+  const menuBox = await page.locator('.row-menu').boundingBox();
+  const tabsBox = await page.locator('nav.app-nav').boundingBox();
+  assert.ok(menuBox.y + menuBox.height <= tabsBox.y, 'a menu opened low on a phone stays above the tabs');
+  await page.keyboard.press('Escape');
+  step('row menus stay clear of the bottom tabs');
+
+  for (const [width, height, where] of [[390, 844, 'bottom'], [820, 1180, 'left'], [1440, 900, 'left']]) {
+    await page.setViewportSize({ width, height });
+    const box = await page.locator('nav.app-nav').boundingBox();
+    const main = await page.locator('main').boundingBox();
+    if (where === 'bottom') assert.ok(Math.abs(box.y + box.height - height) <= 1 && box.width === width, `tabs sit at the bottom at ${width}px`);
+    else assert.ok(box.x + box.width <= main.x, `navigation sits left of the page at ${width}px`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, `overview overflows at ${width}px`);
+  }
+  await page.setViewportSize({ width: 360, height: 740 });
+  step('navigation is bottom tabs, then a rail, then a sidebar');
 
   // Theme switcher check
   await nav('data');
@@ -774,7 +818,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.screenshot({ path: path.join(OUT, 'dashboard-dark.png'), fullPage: true });
   await nav('data');
-  await page.getByLabel('Color theme').selectOption('dim');
+  await page.getByLabel('Color theme').selectOption('light');
   await page.waitForTimeout(1500);
 
   // Verify logout wipes local IDB + resets theme, and re-login decrypts & restores transactions and theme
@@ -796,7 +840,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
 
   await signIn(page, 'alex', 'test-pass', 'vault-secret-123');
   await page.waitForSelector('#kpi-spent');
-  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dim', 'theme restored from E2EE cloud');
+  assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light', 'theme restored from E2EE cloud');
   await nav('data');
   await page.getByLabel('Color theme').selectOption('system');
   await page.waitForTimeout(1500);
@@ -1072,7 +1116,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   assert.equal(upgraded.rules['TARGET SUPPLIES'].manual.cat, 'Household');
 
   // Verify encrypted backup created cleanly restores in migrated app too.
-  await v1Page.locator('nav button', { hasText: 'Data' }).click();
+  await v1Page.locator('nav button', { hasText: 'Settings' }).click();
   await v1Page.locator('input[type=file]').setInputFiles(backupPath);
   await v1Page.locator('dialog input').fill('correct horse');
   await v1Page.getByRole('button', { name: 'Continue' }).click();
