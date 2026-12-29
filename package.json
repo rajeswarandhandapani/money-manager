@@ -11,7 +11,7 @@
     "build:pages": "ng build --configuration production --base-href /money-manager/",
     "watch": "ng build --watch --configuration development",
     "test": "node --import ./tests/ts-resolve.mjs --test tests/*.test.mjs",
-    "test:browser": "node tests/browser.cjs",
+    "test:browser": "node tests/browser.cjs && node tests/browser-sync.cjs",
     "icons": "node scripts/make-icons.cjs"
   },
   "dependencies": {

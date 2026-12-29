@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PROFILES, readExport, accountNameFor, parseAmount, parseDate, dateOrder, parseCsv, looksFlipped, guessMapping, normalizeRows, decodeHtmlEntities } from '../src/app/domain/parse.ts';
 import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, evaluateSplitDraft, assembleSplitParts, merchantOf, DEFAULT_CATEGORIES as CATS } from '../src/app/domain/classify.ts';
 import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings, runningLeftOverYtd } from '../src/app/domain/report.ts';
+import { createExclusive } from '../src/app/domain/exclusive.ts';
 import { newRecoveryCode, hashCode } from '../src/app/domain/lock-crypto.ts';
 import {
   categoryUsage,
@@ -1047,4 +1048,25 @@ test('runningLeftOverYtd resets each January, ignores transfers, and tracks shor
   assert.deepEqual(runningLeftOverYtd(rows, '2027', 1), [
     { ym: '2027-01', monthly: 0, balance: 0 },
   ]);
+});
+
+test('saves and syncs take turns, in order, even when one fails', async () => {
+  const exclusive = createExclusive();
+  const log = [];
+  let finishFirst;
+  const first = exclusive(async () => {
+    log.push('first starts');
+    await new Promise(resolve => { finishFirst = resolve; });
+    log.push('first ends');
+  });
+  assert.deepEqual(log, ['first starts'], 'work starts at once when nothing else is running');
+  const second = exclusive(async () => { log.push('second'); throw new Error('disk full'); });
+  const third = exclusive(async () => { log.push('third'); return 3; });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(log, ['first starts']);
+  finishFirst();
+  await first;
+  await assert.rejects(second, /disk full/);
+  assert.equal(await third, 3);
+  assert.deepEqual(log, ['first starts', 'first ends', 'second', 'third']);
 });
