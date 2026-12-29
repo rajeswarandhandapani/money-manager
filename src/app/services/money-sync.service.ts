@@ -268,6 +268,10 @@ export class MoneySyncService {
 
   private async mergeChunks(remoteChunks: PulledChunk[]): Promise<string[]> {
     if (remoteChunks.length === 0) return [];
+    return this.store.exclusive(() => this.mergeAndShow(remoteChunks));
+  }
+
+  private async mergeAndShow(remoteChunks: PulledChunk[]): Promise<string[]> {
     const res = await this.runSerialized(async () => {
       const snapshot = await this.readSnapshot();
       const merged = mergeMoneyChunks(snapshot, remoteChunks);
