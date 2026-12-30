@@ -17,7 +17,7 @@ import {
   monthsPresent,
   periodSummary,
   previousMonth,
-  runningLeftOverYtd,
+  runningTotalSavedYtd,
   spendingPace,
   topBy,
   yearMatrix,
@@ -147,27 +147,6 @@ function todayIso(): string {
       <!-- Totals -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div
-          id="kpi-saved"
-          class="card bg-base-100 border border-base-300 kpi-card"
-          [style.border-top-color]="summary().leftOver >= 0 ? 'var(--color-success)' : 'var(--color-error)'"
-        >
-          <span class="kpi-label">Left over</span>
-          <b
-            [class.text-success]="summary().leftOver >= 0"
-            [class.text-error]="summary().leftOver < 0"
-          >{{ fmt(summary().leftOver) }}</b>
-          <span class="opacity-80">
-            @if (state.scope() === 'month') {
-              YTD balance: {{ fmt(ytdLeftOver()) }}
-            } @else if (summary().setAside > 0) {
-              Income minus spending &amp; savings
-            } @else {
-              Income minus spending
-            }
-          </span>
-        </div>
-
-        <div
           id="kpi-income"
           class="card bg-base-100 border border-base-300 kpi-card"
           style="border-top-color: var(--mm-income)"
@@ -188,19 +167,48 @@ function todayIso(): string {
         </div>
 
         <div
-          id="kpi-savings"
+          id="kpi-leftover"
           class="card bg-base-100 border border-base-300 kpi-card"
-          style="border-top-color: var(--mm-savings)"
+          [style.border-top-color]="summary().leftOver >= 0 ? 'var(--mm-savings)' : 'var(--color-error)'"
         >
-          <span class="kpi-label">Savings</span>
-          <b style="color: var(--mm-savings)">{{ fmt(summary().setAside) }}</b>
+          <span class="kpi-label">Left over</span>
+          <b
+            [style.color]="summary().leftOver >= 0 ? 'var(--mm-savings)' : null"
+            [class.text-error]="summary().leftOver < 0"
+          >{{ fmt(summary().leftOver) }}</b>
           <span class="opacity-80">
             @if (savingsCount() === 0) {
-              None set aside
-            } @else if (summary().earned > 0) {
-              {{ Math.round((summary().setAside / summary().earned) * 100) }}% of income · {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
+              Cash unallocated
             } @else {
-              {{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }}
+              After {{ fmt(summary().setAside) }} set aside ({{ savingsCount() }} {{ savingsCount() === 1 ? 'entry' : 'entries' }})
+            }
+          </span>
+        </div>
+
+        <div
+          id="kpi-saved"
+          class="card bg-base-100 border border-base-300 kpi-card"
+          [style.border-top-color]="summary().totalSaved >= 0 ? 'var(--color-success)' : 'var(--color-error)'"
+        >
+          <span class="kpi-label">Total saved</span>
+          <b
+            [class.text-success]="summary().totalSaved >= 0"
+            [class.text-error]="summary().totalSaved < 0"
+          >{{ fmt(summary().totalSaved) }}</b>
+          <span class="opacity-80">
+            {{ fmt(summary().leftOver) }} left over + {{ fmt(summary().setAside) }} set aside
+          </span>
+          <span class="opacity-70">
+            @if (state.scope() === 'month') {
+              @if (summary().earned > 0) {
+                {{ Math.round((summary().totalSaved / summary().earned) * 100) }}% of income · YTD: {{ fmt(ytdTotalSaved()) }}
+              } @else {
+                YTD: {{ fmt(ytdTotalSaved()) }}
+              }
+            } @else if (summary().earned > 0) {
+              {{ Math.round((summary().totalSaved / summary().earned) * 100) }}% of income
+            } @else {
+              Income minus spending
             }
           </span>
         </div>
@@ -262,7 +270,7 @@ function todayIso(): string {
 
           <section class="card bg-base-100 border border-base-300 chart o-4">
             <div class="card-body p-4">
-              <h2 class="text-base font-bold mb-1">Running left over balance, {{ activeYear() }}</h2>
+              <h2 class="text-base font-bold mb-1">Running total saved, {{ activeYear() }}</h2>
               <mm-running-balance-chart
                 [points]="runningSeries()"
                 [activeMonth]="activeMonth()"
@@ -288,7 +296,7 @@ function todayIso(): string {
           @if (state.scope() === 'year') {
             <section class="card bg-base-100 border border-base-300 chart o-6">
               <div class="card-body p-4">
-                <h2 class="text-base font-bold mb-1">Left over each month</h2>
+                <h2 class="text-base font-bold mb-1">Net saved each month</h2>
                 <mm-diverging-bars-chart
                   [months]="displayMonths()"
                   [nets]="netSeries()"
@@ -330,6 +338,9 @@ function todayIso(): string {
               </div>
               <div class="savings-total text-base font-semibold tabular-nums" style="color: var(--mm-savings)">
                 {{ fmt(summary().setAside) }} set aside in {{ periodTitle() }}
+              </div>
+              <div class="text-xs opacity-75">
+                Total saved (incl. cash left over): {{ fmt(summary().totalSaved) }}
               </div>
               <mm-savings-bars-chart
                 [months]="displayMonths()"
@@ -609,8 +620,7 @@ export class DashboardPageComponent {
   readonly stacked = computed(() => categoryStack(this.state.tx(), this.displayMonths(), 6));
   readonly netSeries = computed(() => {
     const s = this.trendSeries();
-    const sav = this.savingsSeries();
-    return s.income.map((inc, i) => inc - s.expense[i] - (sav[i] || 0));
+    return s.income.map((inc, i) => inc - s.expense[i]);
   });
 
   readonly runningSeries = computed(() => {
@@ -621,13 +631,13 @@ export class DashboardPageComponent {
       this.state.scope() === 'month' && this.activeMonth()?.startsWith(`${yr}-`)
         ? +this.activeMonth()!.slice(5, 7)
         : lastData;
-    return runningLeftOverYtd(this.state.tx(), yr, Math.max(lastData, picked));
+    return runningTotalSavedYtd(this.state.tx(), yr, Math.max(lastData, picked));
   });
 
-  readonly ytdLeftOver = computed(() => {
+  readonly ytdTotalSaved = computed(() => {
     const m = this.activeMonth();
     if (!m) return 0;
-    const pts = runningLeftOverYtd(this.state.tx(), m.slice(0, 4), +m.slice(5, 7));
+    const pts = runningTotalSavedYtd(this.state.tx(), m.slice(0, 4), +m.slice(5, 7));
     return pts.at(-1)?.balance ?? 0;
   });
 

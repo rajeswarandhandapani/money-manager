@@ -87,6 +87,33 @@ export function runningLeftOverYtd(
   });
 }
 
+export interface RunningTotalSavedPoint {
+  ym: string;
+  monthly: number;
+  balance: number;
+  setAside: number;
+  leftOver: number;
+}
+
+export function runningTotalSavedYtd(
+  rows: Array<Pick<TransactionRow, 'date' | 'kind' | 'cents'>>,
+  year: string,
+  endMonth = 12,
+): RunningTotalSavedPoint[] {
+  const count = Math.max(1, Math.min(12, endMonth));
+  const months = Array.from({ length: count }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  const { income, expense } = monthSeries(rows, months);
+  const savings = monthlySavings(rows, months);
+  let running = 0;
+  return months.map((ym, i) => {
+    const setAside = savings[i];
+    const monthly = income[i] - expense[i];
+    const leftOver = monthly - setAside;
+    running += monthly;
+    return { ym, monthly, balance: running, setAside, leftOver };
+  });
+}
+
 export function incomeSplit(
   rows: Array<Pick<TransactionRow, 'date' | 'kind' | 'cents'>>,
   list: string[],
@@ -240,6 +267,7 @@ export interface CategorySummary {
 export interface PeriodSummary {
   spent: number;
   earned: number;
+  totalSaved: number;
   leftOver: number;
   setAside: number;
   count: number;
@@ -271,6 +299,7 @@ export function periodSummary(rows: TransactionRow[], prefix: string): PeriodSum
   return {
     spent,
     earned,
+    totalSaved: earned - spent,
     leftOver: earned - spent - setAside,
     setAside,
     count: expenses.length,

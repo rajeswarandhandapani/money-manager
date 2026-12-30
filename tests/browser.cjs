@@ -277,12 +277,12 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.waitForSelector('.dash .chart-plot svg');
   assert.equal(await page.locator('nav button').count(), 5);
   assert.equal(await page.locator('.dash .chart').count(), 5);
-  for (const title of ['Income and expense, last 12 months', 'Share of income, last 12 months', 'Running left over balance, 2026', 'Where the money went over time', 'Spending pace through the month', 'By category', 'By account', 'Top merchants', 'Top subcategories']) {
+  for (const title of ['Income and expense', 'Share of income, last 12 months', 'Running total saved, 2026', 'Where the money went over time', 'Spending pace through the month', 'By category', 'By account', 'Top merchants', 'Top subcategories']) {
     assert.equal(await page.getByRole('heading', { name: title }).count(), 1, title);
   }
   await page.locator('.dash .chart-plot svg rect[fill=transparent]').nth(11).hover();
   await page.waitForSelector('.chart-tip:not([hidden])');
-  assert.match(await page.locator('.chart-tip:not([hidden])').textContent(), /October 2026.*Income \$3,000\.00.*Expense \$1,219\.43.*Left over \$1,780\.57/);
+  assert.match(await page.locator('.chart-tip:not([hidden])').textContent(), /October 2026.*Income \$3,000\.00.*Expense \$1,219\.43.*Total saved \$1,780\.57/);
   step('the dashboard is the landing page, with charts and hover details');
 
   await page.click('.seg [data-scope=year]');
@@ -290,7 +290,7 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.waitForSelector('.matrix .link');
   await page.waitForSelector('.dash .chart-plot svg');
   assert.equal(await kpi('spent'), '$1,219.43');
-  assert.equal(await page.getByRole('heading', { name: 'Left over each month' }).count(), 1);
+  assert.equal(await page.getByRole('heading', { name: 'Net saved each month' }).count(), 1);
   await page.locator('.matrix thead').getByRole('button', { name: 'Oct', exact: true }).click();
   await page.waitForSelector('#month');
   assert.equal(await page.inputValue('#month'), '2026-10');
@@ -569,18 +569,18 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
   await page.selectOption('#month', '2026-07');
   await page.waitForFunction(() => document.querySelector('#kpi-spent b')?.textContent === '$0.00');
   assert.equal(await kpi('spent'), '$0.00');
-  assert.equal(await kpi('savings'), '$23.40');
-  assert.match(await page.locator('#kpi-savings').textContent(), /Savings\$23\.40.*23% of income · 1 entry/);
-  assert.equal(await kpi('saved'), '$76.60');
-  assert.match(await page.locator('#kpi-saved').textContent(), /Left over.*\$76\.60.*YTD balance: \$76\.60/);
+  assert.equal(await kpi('leftover'), '$76.60');
+  assert.match(await page.locator('#kpi-leftover').textContent(), /Left over\$76\.60.*After \$23\.40 set aside \(1 entry\)/);
+  assert.equal(await kpi('saved'), '$100.00');
+  assert.match(await page.locator('#kpi-saved').textContent(), /Total saved.*\$100\.00.*\$76\.60 left over \+ \$23\.40 set aside.*100% of income · YTD: \$100\.00/);
   step('moving a transaction to Savings takes it out of spending and keeps it in saved');
 
   await page.waitForSelector('.savings-card .chart-plot svg');
   assert.match(await page.locator('.savings-total').textContent(), /\$23\.40 set aside in July 2026/);
   assert.match(await page.locator('.savings-card').textContent(), /India Remittance\$23\.40/);
   assert.equal(await page.locator('.savings-card .legend').count(), 0);
-  assert.equal(await page.locator('.legend', { hasText: 'Income' }).filter({ hasText: 'Expense' }).filter({ hasText: 'Savings' }).count(), 1);
-  assert.match(await page.locator('.share-chart .legend').textContent(), /Expense.*Savings.*Left over/);
+  assert.equal(await page.locator('.legend', { hasText: 'Income' }).filter({ hasText: 'Expense' }).filter({ hasText: 'Set aside' }).count(), 1);
+  assert.match(await page.locator('.share-chart .legend').textContent(), /Expense.*Set aside.*Cash left/);
   await page.waitForSelector('.share-chart svg');
   assert.match(await page.locator('.share-chart .seg-label').first().textContent(), /^\d+%?$/);
   await page.click('.seg [data-scope=year]');

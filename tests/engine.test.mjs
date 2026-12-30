@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PROFILES, readExport, accountNameFor, parseAmount, parseDate, dateOrder, parseCsv, looksFlipped, guessMapping, normalizeRows, decodeHtmlEntities } from '../src/app/domain/parse.ts';
 import { classifyAll, learn, suggest, merchantKey, applyAmount, buildSplit, evaluateSplitDraft, assembleSplitParts, merchantOf, DEFAULT_CATEGORIES as CATS } from '../src/app/domain/classify.ts';
-import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings, runningLeftOverYtd } from '../src/app/domain/report.ts';
+import { periodSummary, yearMatrix, previousMonth, missingCards, monthChoices, monthSeries, categoryStack, spendingPace, topBy, typicalMonthly, budgetSummary, monthlySavings, runningLeftOverYtd, runningTotalSavedYtd } from '../src/app/domain/report.ts';
 import { createExclusive } from '../src/app/domain/exclusive.ts';
 import { newRecoveryCode, hashCode } from '../src/app/domain/lock-crypto.ts';
 import {
@@ -424,6 +424,7 @@ test('savings are not spending, and are subtracted from leftOver', () => {
   assert.equal(s.spent, 1000);
   assert.equal(s.setAside, 300);
   assert.equal(s.leftOver, 3700);
+  assert.equal(s.totalSaved, 4000);
   assert.deepEqual(s.categories.map(c => c.name), ['Food']);
   assert.deepEqual(monthSeries(rows, ['2026-10']).expense, [1000]);
   assert.equal(yearMatrix(rows, '2026', { Food: [], Savings: [] }).spent, 1000);
@@ -437,6 +438,7 @@ test('savings are not spending, and are subtracted from leftOver', () => {
   assert.equal(shortfall.spent, 710892);
   assert.equal(shortfall.setAside, 139999);
   assert.equal(shortfall.leftOver, -27233);
+  assert.equal(shortfall.totalSaved, 112766);
 });
 
 test('an edited amount remembers the original, and typing it back clears that', () => {
@@ -1047,6 +1049,33 @@ test('runningLeftOverYtd resets each January, ignores transfers, and tracks shor
   // Next year resets to 0
   assert.deepEqual(runningLeftOverYtd(rows, '2027', 1), [
     { ym: '2027-01', monthly: 0, balance: 0 },
+  ]);
+});
+
+test('runningTotalSavedYtd combines explicit savings and cash left over, resets each January, and ignores transfers', () => {
+  const rows = [
+    { date: '2025-12-15', kind: 'income', cents: -500000 },
+    // January 2026: income 1000 - expense 400 = +600 (setAside 200, leftOver +400)
+    { date: '2026-01-05', kind: 'income', cents: -100000 },
+    { date: '2026-01-10', kind: 'expense', cents: 40000 },
+    { date: '2026-01-15', kind: 'savings', cents: 20000 },
+    { date: '2026-01-20', kind: 'transfer', cents: 99999 },
+    // February 2026: income 500 - expense 600 = -100 (setAside 150, leftOver -250, YTD +500)
+    { date: '2026-02-05', kind: 'income', cents: -50000 },
+    { date: '2026-02-10', kind: 'expense', cents: 60000 },
+    { date: '2026-02-15', kind: 'savings', cents: 15000 },
+    // March 2026: income 8236.58 - expense 7108.92 = +1127.66 (setAside 1399.99, leftOver -272.33, YTD +1627.66)
+    { date: '2026-03-01', kind: 'income', cents: -823658 },
+    { date: '2026-03-02', kind: 'expense', cents: 710892 },
+    { date: '2026-03-03', kind: 'savings', cents: 139999 },
+  ];
+  assert.deepEqual(runningTotalSavedYtd(rows, '2026', 3), [
+    { ym: '2026-01', monthly: 60000, balance: 60000, setAside: 20000, leftOver: 40000 },
+    { ym: '2026-02', monthly: -10000, balance: 50000, setAside: 15000, leftOver: -25000 },
+    { ym: '2026-03', monthly: 112766, balance: 162766, setAside: 139999, leftOver: -27233 },
+  ]);
+  assert.deepEqual(runningTotalSavedYtd(rows, '2027', 1), [
+    { ym: '2027-01', monthly: 0, balance: 0, setAside: 0, leftOver: 0 },
   ]);
 });
 

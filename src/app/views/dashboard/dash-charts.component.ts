@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, type Signal, computed, inject, input, output, signal } from '@angular/core';
 import { fmt, fmtShort } from '../../domain/format';
-import { MONTH_NAMES, type RunningLeftOverPoint } from '../../domain/report';
+import { MONTH_NAMES, type RunningTotalSavedPoint } from '../../domain/report';
 import { barPath, niceScale } from '../../kit/chart-kit';
 
 export interface ChartTipState {
@@ -89,7 +89,7 @@ function shouldShowMonthLabel(
     <div class="legend">
       <span><i class="swatch" style="--swatch: var(--mm-income)"></i>Income</span>
       <span><i class="swatch" style="--swatch: var(--mm-expense)"></i>Expense</span>
-      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Savings</span>
+      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Set aside</span>
     </div>
     <div class="chart-plot relative">
       <svg
@@ -243,14 +243,15 @@ export class GroupedBarsChartComponent {
   });
 
   showTip(b: { ym: string; cx: number; inc: number; exp: number; sav: number }): void {
-    const left = b.inc - b.exp - b.sav;
+    const totalSaved = b.inc - b.exp;
+    const left = totalSaved - b.sav;
     this.tip.set({
       xPct: (b.cx / this.W()) * 100,
       yPx: Math.min(this.yOf(b.inc), this.yOf(b.exp)),
       title: fullMonthYear(b.ym),
       lines: [
         `Income ${fmt(b.inc)} · Expense ${fmt(b.exp)}`,
-        `${b.sav > 0 ? `Savings ${fmt(b.sav)} · ` : ''}Left over ${fmt(left)}`,
+        `Total saved ${fmt(totalSaved)}${b.sav > 0 ? ` (Set aside ${fmt(b.sav)} · Cash left ${fmt(left)})` : ''}`,
       ],
     });
   }
@@ -266,8 +267,8 @@ export class GroupedBarsChartComponent {
   template: `
     <div class="legend">
       <span><i class="swatch" style="--swatch: var(--mm-expense)"></i>Expense</span>
-      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Savings</span>
-      <span><i class="swatch" style="--swatch: var(--mm-left)"></i>Left over</span>
+      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Set aside</span>
+      <span><i class="swatch" style="--swatch: var(--mm-left)"></i>Cash left</span>
     </div>
     <div class="chart-plot relative">
       <svg
@@ -433,15 +434,18 @@ export class ShareBarsChartComponent {
 
   showTip(col: { ym: string; cx: number; share: ShareItem }): void {
     const s = col.share;
-    const netLeft = s.income - s.expense - s.savings;
+    const totalSaved = s.income - s.expense;
+    const savedPct = s.income > 0 ? Math.round((totalSaved / s.income) * 100) : 0;
+    const netLeft = totalSaved - s.savings;
     this.tip.set({
       xPct: (col.cx / this.W()) * 100,
       yPx: this.padT + 10,
       title: fullMonthYear(col.ym),
       lines: [
+        `Total saved: ${fmt(totalSaved)} (${savedPct}%)`,
         `Expense: ${fmt(s.expense)} (${Math.round(s.expensePct)}%)`,
-        `Savings: ${fmt(s.savings)} (${Math.round(s.savingsPct)}%)`,
-        `Left over: ${fmt(netLeft)}`,
+        `Set aside: ${fmt(s.savings)} (${Math.round(s.savingsPct)}%)`,
+        `Cash left: ${fmt(netLeft)}`,
       ],
     });
   }
@@ -657,7 +661,7 @@ export class StackedBarsChartComponent {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="legend">
-      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Left over</span>
+      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Saved</span>
       <span><i class="swatch" style="--swatch: var(--mm-expense)"></i>Shortfall</span>
     </div>
     <div class="chart-plot relative">
@@ -805,7 +809,7 @@ export class DivergingBarsChartComponent {
       xPct: (b.cx / this.W()) * 100,
       yPx: Math.min(b.toY, this.yOf(0)),
       title: fullMonthYear(b.ym),
-      lines: [b.net >= 0 ? `Left over: ${fmt(b.net)}` : `Shortfall: ${fmt(-b.net)}`],
+      lines: [b.net >= 0 ? `Total saved: ${fmt(b.net)}` : `Shortfall: ${fmt(-b.net)}`],
     });
   }
 }
@@ -1158,14 +1162,14 @@ export class SavingsBarsChartComponent {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="legend">
-      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>YTD left over balance</span>
+      <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>YTD total saved</span>
     </div>
     <div class="chart-plot relative">
       <svg
         [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
-        aria-label="Year-to-date running left over balance"
+        aria-label="Year-to-date running total saved"
         (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
@@ -1255,7 +1259,7 @@ export class SavingsBarsChartComponent {
   `,
 })
 export class RunningBalanceChartComponent {
-  readonly points = input.required<RunningLeftOverPoint[]>();
+  readonly points = input.required<RunningTotalSavedPoint[]>();
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
@@ -1358,15 +1362,19 @@ export class RunningBalanceChartComponent {
     return `M${pts[0].cx.toFixed(1)},${zeroY.toFixed(1)} ${line} L${pts[pts.length - 1].cx.toFixed(1)},${zeroY.toFixed(1)} Z`;
   });
 
-  showTip(p: { ym: string; cx: number; y: number; monthly: number; balance: number }): void {
+  showTip(p: { ym: string; cx: number; y: number; monthly: number; balance: number; setAside?: number; leftOver?: number }): void {
+    const lines = [
+      `YTD total saved: ${fmt(p.balance)}`,
+      `This month: ${p.monthly >= 0 ? '+' : ''}${fmt(p.monthly)}`,
+    ];
+    if (p.setAside) {
+      lines.push(`Set aside ${fmt(p.setAside)} · Cash left ${fmt(p.leftOver ?? 0)}`);
+    }
     this.tip.set({
       xPct: (p.cx / this.W()) * 100,
       yPx: Math.max(this.padT + 10, p.y),
       title: fullMonthYear(p.ym),
-      lines: [
-        `YTD balance: ${fmt(p.balance)}`,
-        `This month: ${p.monthly >= 0 ? '+' : ''}${fmt(p.monthly)}`,
-      ],
+      lines,
     });
   }
 }
