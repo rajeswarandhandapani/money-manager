@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { RankRowComponent } from '../../components/rank-row.component';
 import { merchantKey } from '../../domain/classify';
@@ -32,6 +32,7 @@ import {
   SavingsBarsChartComponent,
   ShareBarsChartComponent,
   StackedBarsChartComponent,
+  useNarrowChart,
 } from './dash-charts.component';
 
 function todayIso(): string {
@@ -144,11 +145,18 @@ function todayIso(): string {
       }
 
       <!-- Totals -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-[1.5fr_1fr_1fr_1fr] gap-3">
-        <div id="kpi-saved" class="lead-panel sm:col-span-3 xl:col-span-1">
-          <span class="font-semibold">Left over</span>
-          <b class="lead-figure">{{ fmt(summary().leftOver) }}</b>
-          <span class="text-sm">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div
+          id="kpi-saved"
+          class="card bg-base-100 border border-base-300 kpi-card"
+          [style.border-top-color]="summary().leftOver >= 0 ? 'var(--color-success)' : 'var(--color-error)'"
+        >
+          <span class="kpi-label">Left over</span>
+          <b
+            [class.text-success]="summary().leftOver >= 0"
+            [class.text-error]="summary().leftOver < 0"
+          >{{ fmt(summary().leftOver) }}</b>
+          <span class="opacity-80">
             @if (state.scope() === 'month') {
               YTD balance: {{ fmt(ytdLeftOver()) }}
             } @else if (summary().setAside > 0) {
@@ -159,21 +167,33 @@ function todayIso(): string {
           </span>
         </div>
 
-        <div id="kpi-income" class="card bg-base-100 border border-base-300 stat">
-          <span>Income</span>
-          <b>{{ fmt(summary().earned) }}</b>
+        <div
+          id="kpi-income"
+          class="card bg-base-100 border border-base-300 kpi-card"
+          style="border-top-color: var(--mm-income)"
+        >
+          <span class="kpi-label">Income</span>
+          <b style="color: var(--mm-income)">{{ fmt(summary().earned) }}</b>
           <span class="opacity-80">{{ summary().transfers }} transfer{{ summary().transfers === 1 ? '' : 's' }} excluded</span>
         </div>
 
-        <div id="kpi-spent" class="card bg-base-100 border border-base-300 stat">
-          <span>Spent</span>
+        <div
+          id="kpi-spent"
+          class="card bg-base-100 border border-base-300 kpi-card"
+          style="border-top-color: var(--mm-expense)"
+        >
+          <span class="kpi-label">Spent</span>
           <b>{{ fmt(summary().spent) }}</b>
           <span class="opacity-80">{{ summary().count }} expense{{ summary().count === 1 ? '' : 's' }}</span>
         </div>
 
-        <div id="kpi-savings" class="card bg-base-100 border border-base-300 stat">
-          <span>Savings</span>
-          <b>{{ fmt(summary().setAside) }}</b>
+        <div
+          id="kpi-savings"
+          class="card bg-base-100 border border-base-300 kpi-card"
+          style="border-top-color: var(--mm-savings)"
+        >
+          <span class="kpi-label">Savings</span>
+          <b style="color: var(--mm-savings)">{{ fmt(summary().setAside) }}</b>
           <span class="opacity-80">
             @if (savingsCount() === 0) {
               None set aside
@@ -191,9 +211,32 @@ function todayIso(): string {
         <div class="dash-left">
           <section class="card bg-base-100 border border-base-300 chart o-1">
             <div class="card-body p-4">
-              <h2 class="text-base font-bold mb-1">Income and expense, last 12 months</h2>
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <div class="min-w-0">
+                  <h2 class="text-base font-bold leading-snug">Income and expense</h2>
+                  <p class="text-xs opacity-75 m-0">
+                    {{ state.scope() === 'year' && chartRange() === '12m' ? activeYear() : 'Last ' + displayMonths().length + ' months' }}
+                  </p>
+                </div>
+                <div class="seg seg-sm flex-none" role="group" aria-label="Chart range">
+                  <button
+                    type="button"
+                    [attr.aria-pressed]="chartRange() === '6m'"
+                    (click)="chartRangePref.set('6m')"
+                  >
+                    6M
+                  </button>
+                  <button
+                    type="button"
+                    [attr.aria-pressed]="chartRange() === '12m'"
+                    (click)="chartRangePref.set('12m')"
+                  >
+                    12M
+                  </button>
+                </div>
+              </div>
               <mm-grouped-bars-chart
-                [months]="trendMonths()"
+                [months]="displayMonths()"
                 [income]="trendSeries().income"
                 [expense]="trendSeries().expense"
                 [savings]="savingsSeries()"
@@ -205,9 +248,11 @@ function todayIso(): string {
 
           <section class="card bg-base-100 border border-base-300 chart share-chart o-3">
             <div class="card-body p-4">
-              <h2 class="text-base font-bold mb-1">Share of income, last 12 months</h2>
+              <h2 class="text-base font-bold mb-1">
+                Share of income, {{ state.scope() === 'year' && chartRange() === '12m' ? activeYear() : 'last ' + displayMonths().length + ' months' }}
+              </h2>
               <mm-share-bars-chart
-                [months]="trendMonths()"
+                [months]="displayMonths()"
                 [items]="shares()"
                 [activeMonth]="activeMonth()"
                 (pickMonth)="jumpToMonth($event)"
@@ -230,7 +275,7 @@ function todayIso(): string {
             <div class="card-body p-4">
               <h2 class="text-base font-bold mb-1">Where the money went over time</h2>
               <mm-stacked-bars-chart
-                [months]="trendMonths()"
+                [months]="displayMonths()"
                 [names]="stacked().names"
                 [values]="stacked().values"
                 [other]="stacked().other"
@@ -245,7 +290,7 @@ function todayIso(): string {
               <div class="card-body p-4">
                 <h2 class="text-base font-bold mb-1">Left over each month</h2>
                 <mm-diverging-bars-chart
-                  [months]="trendMonths()"
+                  [months]="displayMonths()"
                   [nets]="netSeries()"
                   [activeMonth]="activeMonth()"
                   (pickMonth)="jumpToMonth($event)"
@@ -283,13 +328,14 @@ function todayIso(): string {
                   </button>
                 }
               </div>
-              <div class="savings-total text-base font-semibold tabular-nums">
+              <div class="savings-total text-base font-semibold tabular-nums" style="color: var(--mm-savings)">
                 {{ fmt(summary().setAside) }} set aside in {{ periodTitle() }}
               </div>
               <mm-savings-bars-chart
-                [months]="trendMonths()"
+                [months]="displayMonths()"
                 [values]="savingsSeries()"
                 [activeMonth]="activeMonth()"
+                (pickMonth)="jumpToMonth($event)"
               />
               @if (savingsGoals().length) {
                 <div class="flex flex-col gap-1 mt-1">
@@ -463,9 +509,9 @@ function todayIso(): string {
                     <tr>
                       <th>Income</th>
                       @for (c of matrix().income; track $index) {
-                        <td class="text-right tabular-nums">{{ c ? fmt(c) : '—' }}</td>
+                        <td class="text-right tabular-nums" style="color: var(--mm-income)">{{ c ? fmt(c) : '—' }}</td>
                       }
-                      <td class="text-right font-semibold tabular-nums">{{ fmt(matrix().earned) }}</td>
+                      <td class="text-right font-semibold tabular-nums" style="color: var(--mm-income)">{{ fmt(matrix().earned) }}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -488,6 +534,12 @@ export class DashboardPageComponent {
   readonly Math = Math;
   readonly String = String;
   readonly shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  readonly narrow = useNarrowChart();
+  readonly chartRangePref = signal<'6m' | '12m' | null>(null);
+  readonly chartRange = computed<'6m' | '12m'>(
+    () => this.chartRangePref() ?? (this.narrow() && this.state.scope() === 'month' ? '6m' : '12m'),
+  );
 
   readonly monthsWithData = computed(() => monthsPresent(this.state.tx()));
   readonly monthList = computed(() => {
@@ -547,10 +599,14 @@ export class DashboardPageComponent {
     return out;
   });
 
-  readonly trendSeries = computed(() => monthSeries(this.state.tx(), this.trendMonths()));
-  readonly savingsSeries = computed(() => monthlySavings(this.state.tx(), this.trendMonths()));
-  readonly shares = computed(() => incomeSplit(this.state.tx(), this.trendMonths()));
-  readonly stacked = computed(() => categoryStack(this.state.tx(), this.trendMonths(), 6));
+  readonly displayMonths = computed(() =>
+    this.chartRange() === '6m' ? this.trendMonths().slice(-6) : this.trendMonths(),
+  );
+
+  readonly trendSeries = computed(() => monthSeries(this.state.tx(), this.displayMonths()));
+  readonly savingsSeries = computed(() => monthlySavings(this.state.tx(), this.displayMonths()));
+  readonly shares = computed(() => incomeSplit(this.state.tx(), this.displayMonths()));
+  readonly stacked = computed(() => categoryStack(this.state.tx(), this.displayMonths(), 6));
   readonly netSeries = computed(() => {
     const s = this.trendSeries();
     const sav = this.savingsSeries();

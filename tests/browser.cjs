@@ -765,11 +765,17 @@ async function unlockVault(pg, passphrase = 'vault-secret-123') {
     await page.waitForTimeout(200);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow <= 0, `${v} overflows by ${overflow}px on a phone`);
-    // Every control is at least 44px tall, apart from the shared account card.
+    // Controls meet touch size: compact inline controls >= 36px, full-size controls >= 44px (excluding shared account card).
     const small = await page.evaluate(() => [...document.querySelectorAll('button, a[href], select, input')]
-      .filter(e => !e.closest('kit-cloud-sync-card') && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 43.5)
+      .filter(e => {
+        if (e.closest('kit-cloud-sync-card')) return false;
+        const h = e.getBoundingClientRect().height;
+        if (h <= 0) return false;
+        const compact = e.matches('.input-sm, .select-sm, .input-xs, .btn-sm, .btn-xs, .seg button');
+        return compact ? h < 35.5 : h < 43.5;
+      })
       .map(e => e.getAttribute('aria-label') || e.textContent.trim()));
-    assert.deepEqual(small, [], `${v} has controls under 44px`);
+    assert.deepEqual(small, [], `${v} has controls under minimum touch size`);
     const cut = await page.evaluate(() => [...document.querySelectorAll('.app-tab > span')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
     assert.deepEqual(cut, [], `tab names are cut off on ${v}`);
   }

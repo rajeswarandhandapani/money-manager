@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, type Signal, computed, inject, input, output, signal } from '@angular/core';
 import { fmt, fmtShort } from '../../domain/format';
 import { MONTH_NAMES, type RunningLeftOverPoint } from '../../domain/report';
 import { barPath, niceScale } from '../../kit/chart-kit';
@@ -45,8 +45,41 @@ function ticksFor(top: number, step: number): number[] {
   return out;
 }
 
+/** Tracks whether the viewport is phone-width (< 640px) so SVGs can render at native proportions. */
+export function useNarrowChart(): Signal<boolean> {
+  const destroyRef = inject(DestroyRef);
+  if (typeof window === 'undefined' || !window.matchMedia) {
+    return signal(false).asReadonly();
+  }
+  const mq = window.matchMedia('(max-width: 639.98px)');
+  const narrow = signal(mq.matches);
+  const onChange = (e: MediaQueryListEvent) => narrow.set(e.matches);
+  mq.addEventListener('change', onChange);
+  destroyRef.onDestroy(() => mq.removeEventListener('change', onChange));
+  return narrow.asReadonly();
+}
+
+function tipTransform(xPct: number): string {
+  if (xPct < 22) return 'translate(-10%, -112%)';
+  if (xPct > 78) return 'translate(-90%, -112%)';
+  return 'translate(-50%, -112%)';
+}
+
+function shouldShowMonthLabel(
+  index: number,
+  total: number,
+  isActive: boolean,
+  activeIndex: number,
+  narrow: boolean,
+): boolean {
+  if (!narrow || total <= 7) return true;
+  if (isActive) return true;
+  if (activeIndex >= 0 && Math.abs(index - activeIndex) === 1) return false;
+  return index % 2 === 0;
+}
+
 /* ============================================================
- * 1. Grouped Income vs Expense (+ Savings legend) Bars
+ * 1. Grouped Income vs Expense (+ Savings) Bars
  * ============================================================ */
 @Component({
   selector: 'mm-grouped-bars-chart',
@@ -60,17 +93,34 @@ function ticksFor(top: number, step: number): number[] {
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Income and expense by month"
         (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" class="stroke-base-300" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
         }
         @for (b of bars(); track b.ym) {
+          @if (b.active) {
+            <rect
+              [attr.x]="b.slotX + 2"
+              [attr.y]="padT - 4"
+              [attr.width]="Math.max(0, b.slotW - 4)"
+              [attr.height]="plotH() + 8"
+              rx="6"
+              class="active-col"
+            />
+          }
           @if (b.incomePath) {
             <path [attr.d]="b.incomePath" style="fill: var(--mm-income)" />
           }
@@ -80,22 +130,24 @@ function ticksFor(top: number, step: number): number[] {
           @if (b.savingsPath) {
             <path [attr.d]="b.savingsPath" style="fill: var(--mm-savings)" />
           }
-          <text
-            [attr.x]="b.cx"
-            [attr.y]="H - 8"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="b.ym === activeMonth()"
-          >
-            {{ b.label }}
-          </text>
+          @if (b.showLabel) {
+            <text
+              [attr.x]="b.cx"
+              [attr.y]="H() - 8"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="b.active"
+            >
+              {{ b.label }}
+            </text>
+          }
           <rect
             fill="transparent"
             class="pickable"
             [attr.x]="b.slotX"
             [attr.y]="padT"
             [attr.width]="b.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showTip(b)"
             (pointerdown)="showTip(b)"
             (click)="pickMonth.emit(b.ym)"
@@ -107,7 +159,7 @@ function ticksFor(top: number, step: number): number[] {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -125,15 +177,18 @@ export class GroupedBarsChartComponent {
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 52;
-  readonly padR = 12;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 46 : 52));
+  readonly padR = 10;
   readonly padT = 16;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
+  readonly Math = Math;
   readonly tip = signal<ChartTipState | null>(null);
 
   private readonly scale = computed(() => {
@@ -144,8 +199,8 @@ export class GroupedBarsChartComponent {
   readonly yTicks = computed(() => ticksFor(this.scale().top, this.scale().step));
 
   yOf(val: number): number {
-    const base = this.padT + this.plotH;
-    return base - (Math.max(0, val) / this.scale().top) * this.plotH;
+    const base = this.padT + this.plotH();
+    return base - (Math.max(0, val) / this.scale().top) * this.plotH();
   }
 
   readonly bars = computed(() => {
@@ -153,17 +208,22 @@ export class GroupedBarsChartComponent {
     const inc = this.income();
     const exp = this.expense();
     const sav = this.savings();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
     const n = Math.max(1, list.length);
-    const plotW = this.W - this.padL - this.padR;
+    const activeIdx = active ? list.indexOf(active) : -1;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
-    const bw = Math.min(15, Math.max(5, (slotW - 10) / 3));
-    const base = this.padT + this.plotH;
+    const bw = Math.min(18, Math.max(4.5, (slotW - (isNarrow && n > 6 ? 7 : 12)) / 3));
+    const gap = Math.min(2, bw * 0.18);
+    const base = this.padT + this.plotH();
     return list.map((ym, i) => {
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       const cx = slotX + slotW / 2;
       const incVal = inc[i] || 0;
       const expVal = exp[i] || 0;
       const savVal = sav[i] || 0;
+      const isActive = ym === active;
       return {
         ym,
         label: shortMonth(ym),
@@ -173,9 +233,11 @@ export class GroupedBarsChartComponent {
         inc: incVal,
         exp: expVal,
         sav: savVal,
-        incomePath: incVal > 0 ? barPath(cx - bw * 1.5 - 2, base, this.yOf(incVal), bw) : '',
+        active: isActive,
+        showLabel: shouldShowMonthLabel(i, n, isActive, activeIdx, isNarrow),
+        incomePath: incVal > 0 ? barPath(cx - bw * 1.5 - gap, base, this.yOf(incVal), bw) : '',
         expensePath: expVal > 0 ? barPath(cx - bw * 0.5, base, this.yOf(expVal), bw) : '',
-        savingsPath: savVal > 0 ? barPath(cx + bw * 0.5 + 2, base, this.yOf(savVal), bw) : '',
+        savingsPath: savVal > 0 ? barPath(cx + bw * 0.5 + gap, base, this.yOf(savVal), bw) : '',
       };
     });
   });
@@ -183,7 +245,7 @@ export class GroupedBarsChartComponent {
   showTip(b: { ym: string; cx: number; inc: number; exp: number; sav: number }): void {
     const left = b.inc - b.exp - b.sav;
     this.tip.set({
-      xPct: (b.cx / this.W) * 100,
+      xPct: (b.cx / this.W()) * 100,
       yPx: Math.min(this.yOf(b.inc), this.yOf(b.exp)),
       title: fullMonthYear(b.ym),
       lines: [
@@ -205,21 +267,38 @@ export class GroupedBarsChartComponent {
     <div class="legend">
       <span><i class="swatch" style="--swatch: var(--mm-expense)"></i>Expense</span>
       <span><i class="swatch" style="--swatch: var(--mm-savings)"></i>Savings</span>
-      <span><i class="swatch" style="--swatch: var(--color-base-300)"></i>Left over</span>
+      <span><i class="swatch" style="--swatch: var(--mm-left)"></i>Left over</span>
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Share of monthly income spent, saved, or left over"
         (pointerleave)="tip.set(null)"
       >
         @for (t of [0, 25, 50, 75, 100]; track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" class="stroke-base-300" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ t }}%</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ t }}%</text>
         }
         @for (col of cols(); track col.ym) {
+          @if (col.active) {
+            <rect
+              [attr.x]="col.slotX + 2"
+              [attr.y]="padT - 4"
+              [attr.width]="Math.max(0, col.slotW - 4)"
+              [attr.height]="plotH() + 8"
+              rx="6"
+              class="active-col"
+            />
+          }
           @for (seg of col.segments; track seg.key) {
             <rect
               [attr.x]="col.x"
@@ -230,34 +309,36 @@ export class GroupedBarsChartComponent {
               class="seg-rect"
               rx="2"
             />
-            @if (seg.h >= 24) {
+            @if (col.bw >= 22 && seg.h >= 22) {
               <text
                 [attr.x]="col.cx"
                 [attr.y]="seg.y + seg.h / 2"
                 dominant-baseline="central"
                 text-anchor="middle"
                 class="seg-label"
-                [class.tiny]="col.bw < 28"
+                [class.tiny]="col.bw < 34"
                 [class.neutral]="seg.key === 'left'"
-              >{{ Math.round(seg.pct) }}</text>
+              >{{ Math.round(seg.pct) }}%</text>
             }
           }
-          <text
-            [attr.x]="col.cx"
-            [attr.y]="H - 8"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="col.ym === activeMonth()"
-          >
-            {{ col.label }}
-          </text>
+          @if (col.showLabel) {
+            <text
+              [attr.x]="col.cx"
+              [attr.y]="H() - 8"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="col.active"
+            >
+              {{ col.label }}
+            </text>
+          }
           <rect
             fill="transparent"
             class="pickable"
             [attr.x]="col.slotX"
             [attr.y]="padT"
             [attr.width]="col.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showTip(col)"
             (pointerdown)="showTip(col)"
             (click)="pickMonth.emit(col.ym)"
@@ -269,7 +350,7 @@ export class GroupedBarsChartComponent {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -285,31 +366,37 @@ export class ShareBarsChartComponent {
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 44;
-  readonly padR = 12;
-  readonly padT = 14;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 42 : 44));
+  readonly padR = 10;
+  readonly padT = 16;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
   readonly Math = Math;
+  readonly tipTransform = tipTransform;
 
   readonly tip = signal<ChartTipState | null>(null);
 
   yOf(pct: number): number {
-    return this.padT + this.plotH * (1 - Math.min(100, Math.max(0, pct)) / 100);
+    return this.padT + this.plotH() * (1 - Math.min(100, Math.max(0, pct)) / 100);
   }
 
   readonly cols = computed(() => {
     const list = this.months();
     const shares = this.items();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
     const n = Math.max(1, list.length);
-    const plotW = this.W - this.padL - this.padR;
+    const activeIdx = active ? list.indexOf(active) : -1;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
-    const bw = Math.min(34, Math.max(14, slotW - 10));
+    const bw = Math.min(38, Math.max(12, slotW - (isNarrow && n > 6 ? 7 : 12)));
+    const pH = this.plotH();
     return list.map((ym, i) => {
       const s = shares[i] || { income: 0, expense: 0, savings: 0, left: 0, expensePct: 0, savingsPct: 0, leftPct: 0 };
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       const cx = slotX + slotW / 2;
       const x = cx - bw / 2;
       const totalPct = s.expensePct + s.savingsPct + s.leftPct;
@@ -317,17 +404,30 @@ export class ShareBarsChartComponent {
       const parts = [
         { key: 'expense', barPct: s.expensePct * scale, pct: s.expensePct, fill: 'var(--mm-expense)' },
         { key: 'savings', barPct: s.savingsPct * scale, pct: s.savingsPct, fill: 'var(--mm-savings)' },
-        { key: 'left', barPct: s.leftPct * scale, pct: s.leftPct, fill: 'var(--color-base-300)' },
+        { key: 'left', barPct: s.leftPct * scale, pct: s.leftPct, fill: 'var(--mm-left)' },
       ];
-      let cursor = this.padT + this.plotH;
+      let cursor = this.padT + pH;
       const segments = parts
         .filter(p => p.barPct > 0.5)
         .map(p => {
-          const h = (p.barPct / 100) * this.plotH;
+          const h = (p.barPct / 100) * pH;
           cursor -= h;
           return { key: p.key, pct: p.pct, y: cursor, h, fill: p.fill };
         });
-      return { ym, label: shortMonth(ym), slotX, slotW, cx, x, bw, share: s, segments };
+      const isActive = ym === active;
+      return {
+        ym,
+        label: shortMonth(ym),
+        slotX,
+        slotW,
+        cx,
+        x,
+        bw,
+        share: s,
+        active: isActive,
+        showLabel: shouldShowMonthLabel(i, n, isActive, activeIdx, isNarrow),
+        segments,
+      };
     });
   });
 
@@ -335,7 +435,7 @@ export class ShareBarsChartComponent {
     const s = col.share;
     const netLeft = s.income - s.expense - s.savings;
     this.tip.set({
-      xPct: (col.cx / this.W) * 100,
+      xPct: (col.cx / this.W()) * 100,
       yPx: this.padT + 10,
       title: fullMonthYear(col.ym),
       lines: [
@@ -362,36 +462,63 @@ export class ShareBarsChartComponent {
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Spending by category across months"
         (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" class="stroke-base-300" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
         }
         @for (col of cols(); track col.ym) {
-          @for (seg of col.segments; track seg.name) {
-            <rect [attr.x]="col.x" [attr.y]="seg.y" [attr.width]="col.bw" [attr.height]="seg.h" [style.fill]="seg.color" class="seg-rect" />
+          @if (col.active) {
+            <rect
+              [attr.x]="col.slotX + 2"
+              [attr.y]="padT - 4"
+              [attr.width]="Math.max(0, col.slotW - 4)"
+              [attr.height]="plotH() + 8"
+              rx="6"
+              class="active-col"
+            />
           }
-          <text
-            [attr.x]="col.cx"
-            [attr.y]="H - 8"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="col.ym === activeMonth()"
-          >
-            {{ col.label }}
-          </text>
+          @for (seg of col.segments; track seg.name) {
+            <rect
+              [attr.x]="col.x"
+              [attr.y]="seg.y"
+              [attr.width]="col.bw"
+              [attr.height]="seg.h"
+              [style.fill]="seg.color"
+              class="seg-rect"
+              rx="2"
+            />
+          }
+          @if (col.showLabel) {
+            <text
+              [attr.x]="col.cx"
+              [attr.y]="H() - 8"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="col.active"
+            >
+              {{ col.label }}
+            </text>
+          }
           <rect
             fill="transparent"
             class="pickable"
             [attr.x]="col.slotX"
             [attr.y]="padT"
             [attr.width]="col.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showTip(col)"
             (pointerdown)="showTip(col)"
             (click)="pickMonth.emit(col.ym)"
@@ -403,7 +530,7 @@ export class ShareBarsChartComponent {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -421,15 +548,18 @@ export class StackedBarsChartComponent {
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 52;
-  readonly padR = 12;
-  readonly padT = 14;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 46 : 52));
+  readonly padR = 10;
+  readonly padT = 16;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
+  readonly Math = Math;
   readonly tip = signal<ChartTipState | null>(null);
 
   readonly seriesLegend = computed(() => {
@@ -451,7 +581,7 @@ export class StackedBarsChartComponent {
   readonly yTicks = computed(() => ticksFor(this.scale().top, this.scale().step));
 
   yOf(v: number): number {
-    return this.padT + this.plotH * (1 - Math.max(0, v) / this.scale().top);
+    return this.padT + this.plotH() * (1 - Math.max(0, v) / this.scale().top);
   }
 
   readonly cols = computed(() => {
@@ -459,16 +589,20 @@ export class StackedBarsChartComponent {
     const ns = this.names();
     const vals = this.values();
     const oth = this.other();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
     const n = Math.max(1, list.length);
-    const plotW = this.W - this.padL - this.padR;
+    const activeIdx = active ? list.indexOf(active) : -1;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
-    const bw = Math.min(32, Math.max(12, slotW - 10));
+    const bw = Math.min(36, Math.max(12, slotW - (isNarrow && n > 6 ? 7 : 12)));
+    const pH = this.plotH();
 
     return list.map((ym, i) => {
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       const cx = slotX + slotW / 2;
       const x = cx - bw / 2;
-      let cursor = this.padT + this.plotH;
+      let cursor = this.padT + pH;
       const entries = ns.map((name, idx) => ({
         name,
         cents: vals[idx]?.[i] || 0,
@@ -478,12 +612,27 @@ export class StackedBarsChartComponent {
       const segments = entries
         .filter(e => e.cents > 0)
         .map(e => {
-          const h = (e.cents / this.scale().top) * this.plotH;
+          const h = (e.cents / this.scale().top) * pH;
           cursor -= h;
           return { ...e, y: cursor, h };
         });
       const total = entries.reduce((s, e) => s + e.cents, 0);
-      return { ym, label: shortMonth(ym), slotX, slotW, cx, x, bw, topY: cursor, total, entries, segments };
+      const isActive = ym === active;
+      return {
+        ym,
+        label: shortMonth(ym),
+        slotX,
+        slotW,
+        cx,
+        x,
+        bw,
+        topY: cursor,
+        total,
+        active: isActive,
+        showLabel: shouldShowMonthLabel(i, n, isActive, activeIdx, isNarrow),
+        entries,
+        segments,
+      };
     });
   });
 
@@ -491,7 +640,7 @@ export class StackedBarsChartComponent {
     const lines = col.entries.filter(e => e.cents > 0).slice(0, 4).map(e => `${e.name}: ${fmt(e.cents)}`);
     lines.push(`Total: ${fmt(col.total)}`);
     this.tip.set({
-      xPct: (col.cx / this.W) * 100,
+      xPct: (col.cx / this.W()) * 100,
       yPx: Math.max(this.padT + 10, col.topY),
       title: fullMonthYear(col.ym),
       lines,
@@ -513,36 +662,55 @@ export class StackedBarsChartComponent {
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Monthly surplus or deficit"
         (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" [class]="t === 0 ? 'zero-line' : 'stroke-base-300'" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
         }
         @for (b of bars(); track b.ym) {
+          @if (b.active) {
+            <rect
+              [attr.x]="b.slotX + 2"
+              [attr.y]="padT - 4"
+              [attr.width]="Math.max(0, b.slotW - 4)"
+              [attr.height]="plotH() + 8"
+              rx="6"
+              class="active-col"
+            />
+          }
           @if (b.path) {
             <path [attr.d]="b.path" [style.fill]="b.net >= 0 ? 'var(--mm-savings)' : 'var(--mm-expense)'" />
           }
-          <text
-            [attr.x]="b.cx"
-            [attr.y]="H - 8"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="b.ym === activeMonth()"
-          >
-            {{ b.label }}
-          </text>
+          @if (b.showLabel) {
+            <text
+              [attr.x]="b.cx"
+              [attr.y]="H() - 8"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="b.active"
+            >
+              {{ b.label }}
+            </text>
+          }
           <rect
             fill="transparent"
             class="pickable"
             [attr.x]="b.slotX"
             [attr.y]="padT"
             [attr.width]="b.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showTip(b)"
             (pointerdown)="showTip(b)"
             (click)="pickMonth.emit(b.ym)"
@@ -554,7 +722,7 @@ export class StackedBarsChartComponent {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -570,15 +738,18 @@ export class DivergingBarsChartComponent {
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 54;
-  readonly padR = 12;
-  readonly padT = 14;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 48 : 54));
+  readonly padR = 10;
+  readonly padT = 16;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
+  readonly Math = Math;
   readonly tip = signal<ChartTipState | null>(null);
 
   private readonly peak = computed(() =>
@@ -592,24 +763,28 @@ export class DivergingBarsChartComponent {
 
   yOf(v: number): number {
     const p = this.peak();
-    const mid = this.padT + this.plotH / 2;
-    return mid - (v / p) * (this.plotH / 2);
+    const mid = this.padT + this.plotH() / 2;
+    return mid - (v / p) * (this.plotH() / 2);
   }
 
   readonly bars = computed(() => {
     const list = this.months();
     const ns = this.nets();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
     const n = Math.max(1, list.length);
-    const plotW = this.W - this.padL - this.padR;
+    const activeIdx = active ? list.indexOf(active) : -1;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
-    const bw = Math.min(30, Math.max(10, slotW - 10));
+    const bw = Math.min(34, Math.max(10, slotW - (isNarrow && n > 6 ? 7 : 12)));
     const zeroY = this.yOf(0);
 
     return list.map((ym, i) => {
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       const cx = slotX + slotW / 2;
       const net = ns[i] || 0;
       const toY = this.yOf(net);
+      const isActive = ym === active;
       return {
         ym,
         label: shortMonth(ym),
@@ -618,6 +793,8 @@ export class DivergingBarsChartComponent {
         cx,
         net,
         toY,
+        active: isActive,
+        showLabel: shouldShowMonthLabel(i, n, isActive, activeIdx, isNarrow),
         path: net !== 0 ? barPath(cx - bw / 2, zeroY, toY, bw) : '',
       };
     });
@@ -625,7 +802,7 @@ export class DivergingBarsChartComponent {
 
   showTip(b: { ym: string; cx: number; net: number; toY: number }): void {
     this.tip.set({
-      xPct: (b.cx / this.W) * 100,
+      xPct: (b.cx / this.W()) * 100,
       yPx: Math.min(b.toY, this.yOf(0)),
       title: fullMonthYear(b.ym),
       lines: [b.net >= 0 ? `Left over: ${fmt(b.net)}` : `Shortfall: ${fmt(-b.net)}`],
@@ -652,26 +829,36 @@ export class DivergingBarsChartComponent {
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Cumulative spending pace through the month"
         (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" class="stroke-base-300" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
         }
         @if (budgetCents() > 0) {
           <line
-            [attr.x1]="padL"
-            [attr.x2]="W - padR"
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
             [attr.y1]="yOf(budgetCents())"
             [attr.y2]="yOf(budgetCents())"
             stroke="var(--mm-income)"
             stroke-dasharray="5 4"
             stroke-width="1.5"
           />
+        }
+        @if (curAreaPath()) {
+          <path [attr.d]="curAreaPath()" style="fill: var(--mm-expense)" fill-opacity="0.08" />
         }
         @if (prevPolyline()) {
           <polyline
@@ -701,13 +888,18 @@ export class DivergingBarsChartComponent {
             [attr.x]="d.slotX"
             [attr.y]="padT"
             [attr.width]="d.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showDayTip(d)"
             (pointerdown)="showDayTip(d)"
           />
         }
         @for (dayTick of [1, 8, 15, 22, 29]; track dayTick) {
-          <text [attr.x]="xOfDay(dayTick)" [attr.y]="H - 8" text-anchor="middle" class="tick">Day {{ dayTick }}</text>
+          <text
+            [attr.x]="xOfDay(dayTick)"
+            [attr.y]="H() - 8"
+            [attr.text-anchor]="dayTick === 1 ? 'start' : dayTick === 29 ? 'end' : 'middle'"
+            class="tick"
+          >Day {{ dayTick }}</text>
         }
       </svg>
       <div
@@ -715,7 +907,7 @@ export class DivergingBarsChartComponent {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -732,15 +924,17 @@ export class PaceLineChartComponent {
   readonly prevLabel = input<string>('Previous month');
   readonly budgetCents = input(0);
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 52;
-  readonly padR = 16;
-  readonly padT = 14;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 46 : 52));
+  readonly padR = 14;
+  readonly padT = 16;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
   readonly tip = signal<ChartTipState | null>(null);
 
   private readonly scale = computed(() => {
@@ -751,14 +945,14 @@ export class PaceLineChartComponent {
   readonly yTicks = computed(() => ticksFor(this.scale().top, this.scale().step));
 
   yOf(v: number): number {
-    return this.padT + this.plotH * (1 - Math.max(0, v) / this.scale().top);
+    return this.padT + this.plotH() * (1 - Math.max(0, v) / this.scale().top);
   }
 
   private readonly maxDays = computed(() => Math.max(28, this.current().length, this.previous().length));
 
   xOfDay(day: number): number {
-    const plotW = this.W - this.padL - this.padR;
-    return this.padL + ((day - 1) / Math.max(1, this.maxDays() - 1)) * plotW;
+    const plotW = this.W() - this.padL() - this.padR;
+    return this.padL() + ((day - 1) / Math.max(1, this.maxDays() - 1)) * plotW;
   }
 
   readonly curPoints = computed(() => this.current().map((v, i) => ({ day: i + 1, x: this.xOfDay(i + 1), y: this.yOf(v), val: v })));
@@ -768,16 +962,24 @@ export class PaceLineChartComponent {
   readonly prevPolyline = computed(() => this.prevPoints().map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
   readonly lastPoint = computed(() => this.curPoints()[this.curPoints().length - 1] ?? null);
 
+  readonly curAreaPath = computed(() => {
+    const pts = this.curPoints();
+    if (pts.length < 2) return '';
+    const baseY = this.yOf(0);
+    const line = pts.map(p => `L${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    return `M${pts[0].x.toFixed(1)},${baseY.toFixed(1)} ${line} L${pts[pts.length - 1].x.toFixed(1)},${baseY.toFixed(1)} Z`;
+  });
+
   readonly daySlots = computed(() => {
     const n = this.maxDays();
-    const plotW = this.W - this.padL - this.padR;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
     const cur = this.current();
     const prev = this.previous();
     return Array.from({ length: n }, (_, i) => ({
       day: i + 1,
       x: this.xOfDay(i + 1),
-      slotX: this.padL + i * slotW,
+      slotX: this.padL() + i * slotW,
       slotW,
       curVal: cur[i] ?? null,
       prevVal: prev[i] ?? null,
@@ -790,7 +992,7 @@ export class PaceLineChartComponent {
     if (d.prevVal !== null) lines.push(`${this.prevLabel()}: ${fmt(d.prevVal)}`);
     if (!lines.length) return;
     this.tip.set({
-      xPct: (d.x / this.W) * 100,
+      xPct: (d.x / this.W()) * 100,
       yPx: this.yOf(d.curVal ?? d.prevVal ?? 0),
       title: `Day ${d.day}`,
       lines,
@@ -808,30 +1010,73 @@ export class PaceLineChartComponent {
   template: `
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Savings set aside by month"
+        (pointerleave)="tip.set(null)"
       >
         @for (t of yTicks(); track t) {
-          <line [attr.x1]="padL" [attr.x2]="W - padR" [attr.y1]="yOf(t)" [attr.y2]="yOf(t)" class="stroke-base-300" stroke-width="1" />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <line
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
+            [attr.y1]="yOf(t)"
+            [attr.y2]="yOf(t)"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
+            stroke-width="1"
+          />
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
         }
         @for (b of bars(); track b.ym) {
+          @if (b.active) {
+            <rect
+              [attr.x]="b.slotX + 2"
+              [attr.y]="padT - 4"
+              [attr.width]="Math.max(0, b.slotW - 4)"
+              [attr.height]="plotH() + 8"
+              rx="6"
+              class="active-col"
+            />
+          }
           @if (b.path) {
             <path [attr.d]="b.path" style="fill: var(--mm-savings)" />
           }
-          <text
-            [attr.x]="b.cx"
-            [attr.y]="H - 6"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="b.ym === activeMonth()"
-          >
-            {{ b.label }}
-          </text>
+          @if (b.showLabel) {
+            <text
+              [attr.x]="b.cx"
+              [attr.y]="H() - 6"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="b.active"
+            >
+              {{ b.label }}
+            </text>
+          }
+          <rect
+            fill="transparent"
+            class="pickable"
+            [attr.x]="b.slotX"
+            [attr.y]="padT"
+            [attr.width]="b.slotW"
+            [attr.height]="plotH()"
+            (pointerenter)="showTip(b)"
+            (pointerdown)="showTip(b)"
+            (click)="pickMonth.emit(b.ym)"
+          />
         }
       </svg>
+      <div
+        class="chart-tip absolute z-20 pointer-events-none bg-neutral text-neutral-content text-xs rounded-md px-2.5 py-1.5 shadow-md whitespace-nowrap"
+        [hidden]="!tip()"
+        [style.left.%]="tip()?.xPct ?? 50"
+        [style.top.px]="tip()?.yPx ?? 0"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
+      >
+        <div class="font-semibold">{{ tip()?.title }}</div>
+        @for (line of tip()?.lines || []; track $index) {
+          <div>{{ line }}</div>
+        }
+      </div>
     </div>
   `,
 })
@@ -839,44 +1084,69 @@ export class SavingsBarsChartComponent {
   readonly months = input.required<string[]>();
   readonly values = input.required<number[]>();
   readonly activeMonth = input<string | null>(null);
+  readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 130;
-  readonly padL = 48;
-  readonly padR = 12;
-  readonly padT = 10;
-  readonly padB = 22;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 160 : 155));
+  readonly padL = computed(() => (this.narrow() ? 46 : 48));
+  readonly padR = 10;
+  readonly padT = 12;
+  readonly padB = 24;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
+  readonly Math = Math;
+  readonly tip = signal<ChartTipState | null>(null);
 
   private readonly scale = computed(() => niceScale(Math.max(1000, ...this.values())));
   readonly yTicks = computed(() => ticksFor(this.scale().top, this.scale().step));
 
   yOf(v: number): number {
-    return this.padT + this.plotH * (1 - Math.max(0, v) / this.scale().top);
+    return this.padT + this.plotH() * (1 - Math.max(0, v) / this.scale().top);
   }
 
   readonly bars = computed(() => {
     const list = this.months();
     const vals = this.values();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
     const n = Math.max(1, list.length);
-    const plotW = this.W - this.padL - this.padR;
+    const activeIdx = active ? list.indexOf(active) : -1;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / n;
-    const bw = Math.min(28, Math.max(8, slotW - 10));
-    const base = this.padT + this.plotH;
+    const bw = Math.min(32, Math.max(8, slotW - (isNarrow && n > 6 ? 7 : 12)));
+    const base = this.padT + this.plotH();
     return list.map((ym, i) => {
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       const cx = slotX + slotW / 2;
       const val = vals[i] || 0;
+      const toY = this.yOf(val);
+      const isActive = ym === active;
       return {
         ym,
         label: shortMonth(ym),
+        slotX,
+        slotW,
         cx,
-        path: val > 0 ? barPath(cx - bw / 2, base, this.yOf(val), bw) : '',
+        val,
+        toY,
+        active: isActive,
+        showLabel: shouldShowMonthLabel(i, n, isActive, activeIdx, isNarrow),
+        path: val > 0 ? barPath(cx - bw / 2, base, toY, bw) : '',
       };
     });
   });
+
+  showTip(b: { ym: string; cx: number; val: number; toY: number }): void {
+    this.tip.set({
+      xPct: (b.cx / this.W()) * 100,
+      yPx: Math.max(this.padT + 8, b.toY),
+      title: fullMonthYear(b.ym),
+      lines: [`Savings: ${fmt(b.val)}`],
+    });
+  }
 }
 
 /* ============================================================
@@ -892,7 +1162,7 @@ export class SavingsBarsChartComponent {
     </div>
     <div class="chart-plot relative">
       <svg
-        [attr.viewBox]="'0 0 ' + W + ' ' + H"
+        [attr.viewBox]="'0 0 ' + W() + ' ' + H()"
         class="w-full h-auto block select-none"
         role="img"
         aria-label="Year-to-date running left over balance"
@@ -900,14 +1170,24 @@ export class SavingsBarsChartComponent {
       >
         @for (t of yTicks(); track t) {
           <line
-            [attr.x1]="padL"
-            [attr.x2]="W - padR"
+            [attr.x1]="padL()"
+            [attr.x2]="W() - padR"
             [attr.y1]="yOf(t)"
             [attr.y2]="yOf(t)"
-            [class]="t === 0 ? 'zero-line' : 'stroke-base-300'"
+            [attr.class]="t === 0 ? 'zero-line' : 'chart-grid'"
             stroke-width="1"
           />
-          <text [attr.x]="padL - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+          <text [attr.x]="padL() - 8" [attr.y]="yOf(t) + 4" text-anchor="end" class="tick">{{ fmtShort(t) }}</text>
+        }
+        @if (activeCol(); as ac) {
+          <rect
+            [attr.x]="ac.slotX + 2"
+            [attr.y]="padT - 4"
+            [attr.width]="Math.max(0, ac.slotW - 4)"
+            [attr.height]="plotH() + 8"
+            rx="6"
+            class="active-col"
+          />
         }
         @if (areaPath()) {
           <path [attr.d]="areaPath()" style="fill: var(--mm-savings)" fill-opacity="0.12" />
@@ -933,15 +1213,17 @@ export class SavingsBarsChartComponent {
           />
         }
         @for (m of monthLabels(); track m.label) {
-          <text
-            [attr.x]="m.cx"
-            [attr.y]="H - 8"
-            text-anchor="middle"
-            class="tick"
-            [class.strong-tick]="m.active"
-          >
-            {{ m.label }}
-          </text>
+          @if (m.show) {
+            <text
+              [attr.x]="m.cx"
+              [attr.y]="H() - 8"
+              text-anchor="middle"
+              class="tick"
+              [class.strong-tick]="m.active"
+            >
+              {{ m.label }}
+            </text>
+          }
         }
         @for (p of plotted(); track p.ym) {
           <rect
@@ -950,7 +1232,7 @@ export class SavingsBarsChartComponent {
             [attr.x]="p.slotX"
             [attr.y]="padT"
             [attr.width]="p.slotW"
-            [attr.height]="plotH"
+            [attr.height]="plotH()"
             (pointerenter)="showTip(p)"
             (pointerdown)="showTip(p)"
             (click)="pickMonth.emit(p.ym)"
@@ -962,7 +1244,7 @@ export class SavingsBarsChartComponent {
         [hidden]="!tip()"
         [style.left.%]="tip()?.xPct ?? 50"
         [style.top.px]="tip()?.yPx ?? 0"
-        style="transform: translate(-50%, -110%)"
+        [style.transform]="tipTransform(tip()?.xPct ?? 50)"
       >
         <div class="font-semibold">{{ tip()?.title }}</div>
         @for (line of tip()?.lines || []; track $index) {
@@ -977,15 +1259,18 @@ export class RunningBalanceChartComponent {
   readonly activeMonth = input<string | null>(null);
   readonly pickMonth = output<string>();
 
-  readonly W = 640;
-  readonly H = 220;
-  readonly padL = 56;
-  readonly padR = 16;
+  readonly narrow = useNarrowChart();
+  readonly W = computed(() => (this.narrow() ? 360 : 640));
+  readonly H = computed(() => (this.narrow() ? 225 : 240));
+  readonly padL = computed(() => (this.narrow() ? 48 : 56));
+  readonly padR = 14;
   readonly padT = 16;
-  readonly padB = 26;
-  readonly plotH = this.H - this.padT - this.padB;
+  readonly padB = 28;
+  readonly plotH = computed(() => this.H() - this.padT - this.padB);
 
   readonly fmtShort = fmtShort;
+  readonly tipTransform = tipTransform;
+  readonly Math = Math;
   readonly tip = signal<ChartTipState | null>(null);
 
   private readonly yRange = computed(() => {
@@ -1017,32 +1302,44 @@ export class RunningBalanceChartComponent {
 
   yOf(v: number): number {
     const { yMin, yMax } = this.yRange();
-    return this.padT + this.plotH * (1 - (v - yMin) / Math.max(1, yMax - yMin));
+    return this.padT + this.plotH() * (1 - (v - yMin) / Math.max(1, yMax - yMin));
   }
 
-  readonly monthLabels = computed(() => {
-    const plotW = this.W - this.padL - this.padR;
-    const slotW = plotW / 12;
-    const pts = this.points();
-    const active = this.activeMonth();
-    return MONTH_NAMES.map((name, i) => ({
-      label: name.slice(0, 3),
-      cx: this.padL + (i + 0.5) * slotW,
-      active: Boolean(active && pts[i]?.ym === active),
-    }));
-  });
-
   readonly plotted = computed(() => {
-    const plotW = this.W - this.padL - this.padR;
+    const plotW = this.W() - this.padL() - this.padR;
     const slotW = plotW / 12;
     return this.points().slice(0, 12).map((p, i) => {
-      const slotX = this.padL + i * slotW;
+      const slotX = this.padL() + i * slotW;
       return {
         ...p,
         slotX,
         slotW,
         cx: slotX + slotW / 2,
         y: this.yOf(p.balance),
+      };
+    });
+  });
+
+  readonly activeCol = computed(() => {
+    const active = this.activeMonth();
+    if (!active) return null;
+    return this.plotted().find(p => p.ym === active) ?? null;
+  });
+
+  readonly monthLabels = computed(() => {
+    const plotW = this.W() - this.padL() - this.padR;
+    const slotW = plotW / 12;
+    const pts = this.points();
+    const active = this.activeMonth();
+    const isNarrow = this.narrow();
+    const activeIdx = active ? pts.slice(0, 12).findIndex(p => p.ym === active) : -1;
+    return MONTH_NAMES.map((name, i) => {
+      const isActive = Boolean(active && pts[i]?.ym === active);
+      return {
+        label: name.slice(0, 3),
+        cx: this.padL() + (i + 0.5) * slotW,
+        active: isActive,
+        show: shouldShowMonthLabel(i, 12, isActive, activeIdx, isNarrow),
       };
     });
   });
@@ -1063,12 +1360,12 @@ export class RunningBalanceChartComponent {
 
   showTip(p: { ym: string; cx: number; y: number; monthly: number; balance: number }): void {
     this.tip.set({
-      xPct: (p.cx / this.W) * 100,
+      xPct: (p.cx / this.W()) * 100,
       yPx: Math.max(this.padT + 10, p.y),
       title: fullMonthYear(p.ym),
       lines: [
         `YTD balance: ${fmt(p.balance)}`,
-        `This month: ${p.monthly > 0 ? '+' : ''}${fmt(p.monthly)}`,
+        `This month: ${p.monthly >= 0 ? '+' : ''}${fmt(p.monthly)}`,
       ],
     });
   }

@@ -17,7 +17,8 @@
   --mm-c5: #d04a86;
   --mm-c6: #5b3fd0;
   --mm-c-other: #7d8287;
-  --mm-bar: var(--color-primary);
+  --mm-bar: var(--mm-income);
+  --mm-left: #dbe2ea;
 }
 
 :root[data-theme="dark"] {
@@ -31,6 +32,7 @@
   --mm-c5: #e24d8b;
   --mm-c6: #9887ef;
   --mm-c-other: #8f959b;
+  --mm-left: #3b4758;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,6 +47,7 @@
     --mm-c5: #e24d8b;
     --mm-c6: #9887ef;
     --mm-c-other: #8f959b;
+    --mm-left: #3b4758;
   }
 }
 
@@ -53,6 +56,32 @@
 .select {
   min-height: var(--tap);
   font-size: var(--field-text);
+}
+
+.app-main .input-sm,
+.app-main .select-sm,
+.app-main .input-xs,
+.app-main .btn-sm,
+.app-main .btn-xs,
+.seg button {
+  min-height: 2.375rem;
+}
+
+.app-main .btn-xs,
+.app-main .btn-sm {
+  min-width: 2.375rem;
+}
+
+@media (min-width: 1024px) and (pointer: fine) {
+  .app-main .input-sm,
+  .app-main .select-sm,
+  .app-main .input-xs,
+  .app-main .btn-sm,
+  .app-main .btn-xs,
+  .seg button {
+    min-height: revert-layer;
+    min-width: revert-layer;
+  }
 }
 
 body.locked {
@@ -107,7 +136,63 @@ body.dragging .drop {
 }
 
 .tx.review {
-  border-left: 4px solid var(--color-warning);
+  box-shadow: inset 4px 0 0 var(--color-warning);
+}
+
+.tx-row-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 8px;
+}
+
+.tx-row-grid .tx-info {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.tx-row-grid .tx-amount {
+  grid-column: 2;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tx-row-grid .tx-meta-extra,
+.tx-row-grid .tx-controls {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1024px) {
+  .tx-row-grid:not(.is-editing) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    column-gap: 16px;
+    row-gap: 4px;
+  }
+
+  .tx-row-grid:not(.is-editing) .tx-info {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .tx-row-grid:not(.is-editing) .tx-controls {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .tx-row-grid:not(.is-editing) .tx-amount {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .tx-row-grid:not(.is-editing) .tx-meta-extra {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 .tx.off {
@@ -153,7 +238,7 @@ body.dragging .drop {
   min-width: 0;
 }
 
-@media (max-width: 1199.98px) {
+@media (max-width: 959.98px) {
   .dash {
     display: flex;
     flex-direction: column;
@@ -262,13 +347,24 @@ body.dragging .drop {
   stroke-width: 1;
 }
 
+.chart-grid {
+  stroke: var(--color-base-300);
+  stroke-dasharray: 3 3;
+  stroke-opacity: 0.75;
+}
+
+.active-col {
+  fill: var(--color-primary);
+  fill-opacity: 0.08;
+}
+
 .band {
   fill: color-mix(in oklab, var(--color-primary) 14%, transparent);
 }
 
 .tick {
   fill: color-mix(in oklab, var(--color-base-content) 68%, transparent);
-  font-size: 13px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -291,14 +387,14 @@ body.dragging .drop {
 }
 
 .seg-label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   fill: var(--color-base-100);
   pointer-events: none;
 }
 
 .seg-label.tiny {
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 /* A thin gap between stacked segments, so they do not rely on colour alone. */
@@ -307,11 +403,9 @@ body.dragging .drop {
   stroke-width: 1.5;
 }
 
-/* Charts shrink to about half size on phones, so their text is drawn larger to stay readable. */
 @media (max-width: 639.98px) {
   .chart-plot svg { overflow: visible; }
-  .tick { font-size: 23px; }
-  .seg-label, .seg-label.tiny { font-size: 21px; }
+  .chart .card-body { padding: 14px 12px; }
 }
 
 .seg-label.neutral {
@@ -321,9 +415,9 @@ body.dragging .drop {
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 6px 14px;
   font-size: var(--text-xs);
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 
 .legend span {
@@ -372,6 +466,11 @@ body.dragging .drop {
   font-weight: 600;
 }
 
+.seg-sm button {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+}
+
 /* Yearly matrix sticky first column */
 .matrix,
 .matrix tr {
@@ -397,25 +496,35 @@ body.dragging .drop {
   z-index: 25;
 }
 
-/* Overview figures: rows on phones, tiles from 640px. */
-.stat {
-  display: grid;
-  grid-template: "label figure" auto "note figure" auto / minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 12px;
-  padding: 12px 16px;
+/* Overview KPI cards */
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-top-width: 3px;
   font-size: var(--text-xs);
 }
 
-.stat > :first-child { grid-area: label; font-size: var(--text-sm); font-weight: 600; }
-.stat > b { grid-area: figure; font-size: var(--text-xl); }
-.stat > :last-child { grid-area: note; }
+.kpi-card .kpi-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.kpi-card b {
+  font-size: 1.25rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
 
 @media (min-width: 640px) {
-  .stat {
-    grid-template: "label" auto "figure" auto "note" 1fr / minmax(0, 1fr);
-    row-gap: 2px;
-    padding: 16px;
+  .kpi-card {
+    padding: 14px 16px;
+  }
+
+  .kpi-card b {
+    font-size: 1.5rem;
   }
 }
 
@@ -429,8 +538,8 @@ mm-row-menu {
   position: absolute;
   right: 0;
   top: 100%;
-  z-index: 15;
-  scroll-margin-bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
+  z-index: 35;
+  scroll-margin-bottom: calc(var(--nav-h) + 84px + env(safe-area-inset-bottom));
   min-width: 190px;
   padding: 6px;
   display: flex;

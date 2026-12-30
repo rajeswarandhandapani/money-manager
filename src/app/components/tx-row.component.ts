@@ -19,81 +19,80 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
   imports: [RowMenuComponent],
   template: `
     <div
-      class="tx flex flex-col gap-2"
+      class="tx tx-row-grid"
+      [class.is-editing]="editingDesc() || editingAmt()"
       [class.review]="row().needsReview"
       [class.off]="row().kind === 'transfer'"
       [attr.data-id]="row().id"
     >
-      <div class="flex flex-wrap sm:flex-nowrap items-start gap-x-3 gap-y-2">
-        <div class="min-w-0 flex-1 basis-40">
-          @if (editingDesc()) {
-            <span class="desc-edit flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                class="input input-bordered w-72 max-w-full"
-                aria-label="New description"
-                [value]="descDraft()"
-                (input)="descDraft.set($any($event.target).value)"
-                (keydown.enter)="commitDesc()"
-                (keydown.escape)="cancelDesc()"
-              />
-              <button type="button" class="btn btn-primary btn-sm" (click)="commitDesc()">Save</button>
-              <button type="button" class="btn btn-ghost btn-sm" (click)="cancelDesc()">Cancel</button>
-            </span>
-          } @else {
-            <strong class="wrap-anywhere">{{ decodeHtmlEntities(row().desc) }}</strong>
+      <div class="tx-info min-w-0">
+        @if (editingDesc()) {
+          <span class="desc-edit flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              class="input input-bordered w-72 max-w-full"
+              aria-label="New description"
+              [value]="descDraft()"
+              (input)="descDraft.set($any($event.target).value)"
+              (keydown.enter)="commitDesc()"
+              (keydown.escape)="cancelDesc()"
+            />
+            <button type="button" class="btn btn-primary btn-sm" (click)="commitDesc()">Save</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="cancelDesc()">Cancel</button>
+          </span>
+        } @else {
+          <strong class="wrap-anywhere">{{ decodeHtmlEntities(row().desc) }}</strong>
+        }
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <span class="opacity-80">{{ prettyDate(row().date) }} · {{ row().account }}</span>
+          @if (row().splitOf) {
+            <span class="badge badge-outline badge-info badge-sm">Split</span>
           }
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <span class="opacity-80">{{ prettyDate(row().date) }} · {{ row().account }}</span>
-            @if (row().splitOf) {
-              <span class="badge badge-outline badge-info badge-sm">Split</span>
-            }
-            @if (row().needsReview) {
-              <span class="badge badge-outline badge-warning badge-sm">Needs review</span>
-            }
-          </div>
-        </div>
-
-        <div class="flex items-center gap-1 ml-auto">
-          @if (editingAmt()) {
-            <span class="amt-edit inline-flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                inputmode="decimal"
-                class="input input-bordered w-28 text-right"
-                aria-label="New amount"
-                [value]="amtDraft()"
-                (input)="amtDraft.set($any($event.target).value)"
-                (keydown.enter)="commitAmt()"
-                (keydown.escape)="cancelAmt()"
-              />
-              <button type="button" class="btn btn-primary btn-sm" (click)="commitAmt()">Save</button>
-              <button type="button" class="btn btn-ghost btn-sm" (click)="cancelAmt()">Cancel</button>
-            </span>
-          } @else {
-            <span
-              class="font-semibold text-lg whitespace-nowrap"
-              [class.text-success]="row().kind === 'income' || row().kind === 'savings'"
-            >
-              {{ amtText() }}
-            </span>
+          @if (row().needsReview) {
+            <span class="badge badge-outline badge-warning badge-sm">Needs review</span>
           }
-          <mm-row-menu [label]="'Actions for ' + decodeHtmlEntities(row().desc)">
-            <button type="button" class="btn btn-ghost btn-sm" (click)="startDescEdit()">Edit description</button>
-            @if (row().splitOf) {
-              <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Edit split</button>
-              <button type="button" class="btn btn-ghost btn-sm" (click)="unsplitRequested.emit()">Undo split</button>
-            } @else {
-              <button type="button" class="btn btn-ghost btn-sm" (click)="startAmtEdit()">Edit amount</button>
-              <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Split</button>
-            }
-            <button type="button" class="btn btn-ghost btn-sm text-error" (click)="removed.emit()">Delete</button>
-          </mm-row-menu>
         </div>
       </div>
 
+      <div class="tx-amount">
+        @if (editingAmt()) {
+          <span class="amt-edit inline-flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              inputmode="decimal"
+              class="input input-bordered w-28 text-right"
+              aria-label="New amount"
+              [value]="amtDraft()"
+              (input)="amtDraft.set($any($event.target).value)"
+              (keydown.enter)="commitAmt()"
+              (keydown.escape)="cancelAmt()"
+            />
+            <button type="button" class="btn btn-primary btn-sm" (click)="commitAmt()">Save</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="cancelAmt()">Cancel</button>
+          </span>
+        } @else {
+          <span
+            class="font-semibold text-lg whitespace-nowrap tabular-nums"
+            [class.text-success]="row().kind === 'income' || row().kind === 'savings'"
+          >
+            {{ amtText() }}
+          </span>
+        }
+        <mm-row-menu [label]="'Actions for ' + decodeHtmlEntities(row().desc)">
+          <button type="button" class="btn btn-ghost btn-sm" (click)="startDescEdit()">Edit description</button>
+          @if (row().splitOf) {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Edit split</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="unsplitRequested.emit()">Undo split</button>
+          } @else {
+            <button type="button" class="btn btn-ghost btn-sm" (click)="startAmtEdit()">Edit amount</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="splitRequested.emit()">Split</button>
+          }
+          <button type="button" class="btn btn-ghost btn-sm text-error" (click)="removed.emit()">Delete</button>
+        </mm-row-menu>
+      </div>
+
       @if (row().origDesc || row().origCents != null || row().splitParent) {
-        <div class="flex flex-wrap gap-2 text-xs opacity-80">
+        <div class="tx-meta-extra flex flex-wrap gap-2 text-xs opacity-80">
           @if (row().origDesc) {
             <span>originally: {{ row().origDesc }}</span>
           }
@@ -132,7 +131,7 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
           </select>
 
           <select
-            class="select select-bordered select-sm w-full sm:w-auto"
+            class="select select-bordered select-sm col-span-2 sm:col-span-1 w-full sm:w-auto"
             aria-label="Subcategory"
             [class.missing]="!row().sub"
             [disabled]="!row().cat"
@@ -148,9 +147,9 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
           </select>
 
           @if (row().cat && !row().sub) {
-            <span class="text-xs text-warning font-medium">Choose a subcategory to save</span>
+            <span class="col-span-2 sm:col-span-1 text-xs text-warning font-medium">Choose a subcategory to save</span>
           } @else if (!row().cat) {
-            <span class="text-xs text-warning font-medium">Choose a category to save</span>
+            <span class="col-span-2 sm:col-span-1 text-xs text-warning font-medium">Choose a category to save</span>
           }
         } @else if (row().kind === 'income') {
           <select
@@ -178,14 +177,14 @@ const KINDS: ReadonlyArray<{ value: TxKind; label: string }> = [
             <option value="__new__">+ New goal…</option>
           </select>
           @if (!row().sub) {
-            <span class="text-xs text-warning font-medium">Choose a subcategory to save</span>
+            <span class="col-span-2 sm:col-span-1 text-xs text-warning font-medium">Choose a subcategory to save</span>
           }
         } @else {
-          <span class="text-xs opacity-80">Not included in spending or income totals.</span>
+          <span class="col-span-2 sm:col-span-1 text-xs opacity-80">Not included in spending or income totals.</span>
         }
 
         @if (row().needsReview && incompleteReady()) {
-          <button type="button" class="btn btn-outline btn-success btn-sm sm:ml-auto" (click)="looksRight()">
+          <button type="button" class="btn btn-outline btn-success btn-sm col-span-2 sm:col-span-1 sm:ml-auto" (click)="looksRight()">
             Looks right
           </button>
         }

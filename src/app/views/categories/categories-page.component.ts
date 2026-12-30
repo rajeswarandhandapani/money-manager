@@ -79,7 +79,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
         </div>
       </div>
     } @else {
-      <div id="category-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div id="category-list" class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         @for (entry of filteredExpenseCats(); track entry.cat) {
           <section
             class="card bg-base-100 border border-base-300 min-w-0"
@@ -92,7 +92,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                   @if (catCount(entry.cat) > 0) {
                     <button
                       type="button"
-                      class="btn btn-ghost btn-sm font-normal whitespace-nowrap"
+                      class="btn btn-xs rounded-full bg-base-200 border-0 font-normal px-2.5 whitespace-nowrap"
                       [attr.aria-label]="'View ' + catCount(entry.cat) + ' transactions in ' + entry.cat"
                       (click)="viewCategoryTx(entry.cat)"
                     >
@@ -180,7 +180,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
                 />
                 <button
                   type="button"
-                  class="btn btn-ghost btn-xs"
+                  class="btn btn-outline btn-xs"
                   [disabled]="!newSubDraft(entry.cat).trim()"
                   [attr.aria-label]="'Add subcategory to ' + entry.cat"
                   (click)="submitNewSub(entry.cat)"
@@ -205,7 +205,7 @@ function syncNativeDialog(el: HTMLDialogElement | undefined, shouldOpen: boolean
               @if (catCount('Savings') > 0) {
                 <button
                   type="button"
-                  class="btn btn-ghost btn-sm font-normal whitespace-nowrap"
+                  class="btn btn-xs rounded-full bg-base-200 border-0 font-normal px-2.5 whitespace-nowrap"
                   (click)="viewSavingsTx()"
                 >
                   {{ catCount('Savings') }} tx
